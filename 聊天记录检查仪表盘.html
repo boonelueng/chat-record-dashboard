@@ -32,9 +32,7 @@ header.top h1 .dot{color:var(--primary)}
 .stat{background:var(--card);border-radius:14px;box-shadow:var(--shadow);padding:16px 18px;border:1px solid rgba(226,232,240,.7)}
 .stat .label{color:var(--muted);font-size:12px;margin-bottom:8px}
 .stat .value{font-size:25px;font-weight:700;line-height:1.15}
-.stat .value.small{font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-top:6px;letter-spacing:-.2px}
-.stat.warn .value{color:#dc2626}
-.stat.warn .sub{color:#dc2626}
+.stat .value.small{font-size:16px;font-weight:600;word-break:break-all;padding-top:5px}
 .stat .sub{color:var(--muted);font-size:11px;margin-top:6px}
 .filters{background:var(--card);border-radius:14px;box-shadow:var(--shadow);padding:16px 18px;margin-bottom:16px}
 .filters .grid{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end}
@@ -152,7 +150,7 @@ header.top h1 .dot{color:var(--primary)}
 .empty h3{margin:0 0 8px;color:var(--text);font-size:16px}
 .empty p{margin:0;font-size:13px;max-width:380px}
 .load-more{display:block;margin:18px auto 6px}
-.toast-wrap{position:fixed;bottom:18px;right:18px;z-index:99;display:flex;flex-direction:column-reverse;gap:10px}
+.toast-wrap{position:fixed;top:18px;right:18px;z-index:99;display:flex;flex-direction:column;gap:10px}
 .toast{background:var(--card);border-left:4px solid var(--primary);box-shadow:var(--shadow);border-radius:10px;padding:12px 16px;font-size:13px;min-width:220px;max-width:420px;animation:slide .25s ease}
 .toast.ok{border-left-color:var(--ok)}
 .toast.err{border-left-color:var(--danger)}
@@ -168,8 +166,6 @@ header.top h1 .dot{color:var(--primary)}
     <div class="source-bar">
       <span class="src-badge" id="srcBadge">本地数据 · 0 条</span>
       <button class="btn primary" id="importBtn">＋ 追加导入表格</button>
-      <button class="btn" id="exportCsvBtn">↓ 导出 CSV</button>
-      <button class="btn" id="exportJsonBtn">↓ 备份 JSON</button>
       <button class="btn danger" id="clearDataBtn">恢复为空白数据</button>
       <input type="file" id="fileInput" accept=".csv,.json,text/csv,application/json" class="hidden">
     </div>
@@ -320,12 +316,6 @@ function persistRecords(){ try{ localStorage.setItem(LS_RECORDS,JSON.stringify(D
 function loadAiCfg(){ try{ const s=localStorage.getItem(LS_AI); return s?JSON.parse(s):{}; }catch(e){ return {}; } }
 function persistAiCfg(){ try{ localStorage.setItem(LS_AI,JSON.stringify(aiCfg)); return true; }catch(e){ toast("配置保存失败："+e.message,"err"); return false; } }
 function sig(r){ return [r.consumerId,r.sender,r.type,r.content,r.file,r.time].join("\u0001"); }
-function storeUsage(){
-  try{
-    const chars=(localStorage.getItem(LS_RECORDS)||"").length;
-    return {mb:chars*2/1048576, pct:Math.min(100,Math.round(chars/2621440*100))};
-  }catch(e){ return {mb:0,pct:0}; }
-}
 
 function buildConsumers(){
   const map=new Map();
@@ -377,20 +367,16 @@ function renderStats(){
   DATA.forEach(function(r){ if(r.sender)senders.add(r.sender); if(r.type)types.add(r.type); });
   const min=times[0]?times[0].slice(0,10):"—";
   const max=times.length?times[times.length-1].slice(0,10):"—";
-  const span=(min!=="—"&&max!=="—"&&min.slice(0,4)===max.slice(0,4))?(min+" ~ "+max.slice(5)):(min+" ~ "+max);
-  const u=storeUsage();
   const cards=[
     {label:"消费者数量",value:buildConsumers().length,sub:"唯一消费者 ID"},
     {label:"会话数量",value:buildSessions(DATA).length.toLocaleString(),sub:"间隔 > "+state.gap+" 分钟切分"},
     {label:"消息总数",value:DATA.length.toLocaleString(),sub:"本地已保存记录"},
-    {label:"时间范围",value:span,small:true,sub:"最早 ~ 最新记录"},
+    {label:"时间范围",value:min+" ~ "+max,small:true,sub:"最早 ~ 最新记录"},
     {label:"发送方数量",value:senders.size,sub:"客服与买家账号"},
     {label:"消息类型",value:types.size,sub:Array.from(types).slice(0,4).join(" / ")||"—"}
   ];
-  $("stats").innerHTML=cards.map(function(c){return '<div class="stat'+(c.warn?" warn":"")+'"><div class="label">'+esc(c.label)+'</div><div class="value'+(c.small?" small":"")+'">'+esc(c.value)+'</div><div class="sub">'+esc(c.sub)+'</div></div>';}).join("");
-  $("srcBadge").textContent="本地数据 · "+DATA.length.toLocaleString()+" 条 · "+u.mb.toFixed(2)+" MB";
-  $("srcBadge").title="浏览器本地存储占用 "+u.mb.toFixed(2)+" MB，约 "+u.pct+"%（上限约 5 MB）。超过 80% 建议导出备份。";
-  $("srcBadge").style.color=u.pct>=80?"#dc2626":"";
+  $("stats").innerHTML=cards.map(function(c){return '<div class="stat"><div class="label">'+esc(c.label)+'</div><div class="value'+(c.small?" small":"")+'">'+esc(c.value)+'</div><div class="sub">'+esc(c.sub)+'</div></div>';}).join("");
+  $("srcBadge").textContent="本地数据 · "+DATA.length.toLocaleString()+" 条";
 }
 function renderFilterOptions(){
   const consumers=buildConsumers(), sel=$("fConsumer"), cur=sel.value;
@@ -518,7 +504,7 @@ $("fileInput").addEventListener("change",function(e){
     try{
       const text=String(ev.target.result||"");
       let parsed;
-      if(/\.json$/i.test(file.name)){ const obj=JSON.parse(text.replace(/^\uFEFF/,"")); parsed=Array.isArray(obj)?obj:(obj.records||obj.data||[]); }
+      if(/\.json$/i.test(file.name)){ const obj=JSON.parse(text); parsed=Array.isArray(obj)?obj:(obj.records||obj.data||[]); }
       else parsed=parseCSV(text);
       const recs=normalizeRows(parsed);
       if(!recs.length) throw new Error("未解析到有效数据行，请检查文件是否包含表头与数据。");
@@ -808,40 +794,6 @@ function mdToHtml(src){
   }
   closeList(); return out;
 }
-
-/* ---------- 导出 / 备份 ---------- */
-function fmtStamp(d){
-  function p(n){ return (n<10?"0":"")+n; }
-  return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+p(d.getHours())+p(d.getMinutes());
-}
-function csvCell(v){
-  const s=String(v==null?"":v);
-  return /[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
-}
-function downloadText(text,name,mime,bom){
-  const blob=new Blob([(bom?"\uFEFF":"")+text],{type:mime+";charset=utf-8"});
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(blob); a.download=name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(function(){ URL.revokeObjectURL(a.href); },2000);
-}
-$("exportCsvBtn").addEventListener("click",function(){
-  if(!DATA.length){ toast("当前没有数据可导出。","err"); return; }
-  const rows=getFiltered();
-  if(!rows.length){ toast("当前筛选条件下没有记录。","err"); return; }
-  const filtered=!!(state.consumerId||state.from||state.to||state.sender||state.keyword||state.type);
-  const lines=[["消费者账号","消费者ID","发送方","消息类型","消息内容","文件","发送时间"].join(",")];
-  rows.forEach(function(r){
-    lines.push([r.account,r.consumerId,r.sender,r.type,r.content,r.file,r.time].map(csvCell).join(","));
-  });
-  downloadText(lines.join("\r\n"),"聊天记录-"+fmtStamp(new Date())+(filtered?"-筛选":"")+".csv","text/csv",true);
-  toast("已导出 "+rows.length.toLocaleString()+" 条"+(filtered?"（当前筛选结果）":"（全部记录）")+"，表头与源文件一致，可直接再次导入。","ok");
-});
-$("exportJsonBtn").addEventListener("click",function(){
-  if(!DATA.length){ toast("当前没有数据可备份。","err"); return; }
-  downloadText(JSON.stringify({exportedAt:new Date().toISOString(),count:DATA.length,records:DATA},null,1),"聊天记录备份-"+fmtStamp(new Date())+".json","application/json",false);
-  toast("已导出 JSON 备份："+DATA.length.toLocaleString()+" 条，可用于换机恢复。","ok");
-});
 
 fillAiForm(); renderAll();
 </script>
