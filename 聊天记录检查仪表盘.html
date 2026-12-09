@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>聊天记录检查仪表盘</title>
+<style>
+:root{
+  --bg:#f4f6fb; --card:#ffffff; --primary:#4f46e5; --primary-soft:#eef2ff;
+  --text:#1e293b; --muted:#64748b; --border:#e2e8f0; --shadow:0 6px 20px rgba(15,23,42,.06);
+  --buyer-bg:#dbeafe; --buyer-text:#1e3a8a; --seller-bg:#f1f5f9; --seller-text:#334155;
+  --system-bg:#fef3c7; --system-text:#92400e; --danger:#ef4444; --ok:#10b981;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.5}
+.app{max-width:1320px;margin:0 auto;padding:22px 20px 40px}
+header.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+header.top h1{font-size:22px;margin:0;letter-spacing:.3px}
+header.top h1 .dot{color:var(--primary)}
+.source-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.src-badge{background:var(--primary-soft);color:var(--primary);border-radius:999px;padding:6px 12px;font-size:12px;font-weight:600}
+.btn{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:9px;padding:8px 13px;cursor:pointer;font-size:13px;transition:.15s}
+.btn:hover{border-color:var(--primary);color:var(--primary)}
+.btn.primary{background:var(--primary);color:#fff;border-color:var(--primary)}
+.btn.primary:hover{opacity:.9;color:#fff}
+.btn.danger{color:#b91c1c;border-color:#fecaca}
+.btn.danger:hover{background:#fef2f2}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.ghost{background:transparent}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:16px}
+.stat{background:var(--card);border-radius:14px;box-shadow:var(--shadow);padding:16px 18px;border:1px solid rgba(226,232,240,.7)}
+.stat .label{color:var(--muted);font-size:12px;margin-bottom:8px}
+.stat .value{font-size:25px;font-weight:700;line-height:1.15}
+.stat .value.small{font-size:16px;font-weight:600;word-break:break-all;padding-top:5px}
+.stat .sub{color:var(--muted);font-size:11px;margin-top:6px}
+.filters{background:var(--card);border-radius:14px;box-shadow:var(--shadow);padding:16px 18px;margin-bottom:16px}
+.filters .grid{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end}
+.filters .field{display:flex;flex-direction:column;gap:6px;min-width:150px;flex:1 1 160px}
+.filters .field.wide{flex:2 1 240px}
+.filters label,.ai-panel label{font-size:12px;color:var(--muted);font-weight:600}
+.filters input,.filters select,.ai-panel input,.ai-panel select,.ai-panel textarea{width:100%;border:1px solid var(--border);border-radius:9px;padding:9px 10px;font-size:13px;background:#fff;color:var(--text);outline:none;transition:.15s}
+.filters input:focus,.filters select:focus,.ai-panel input:focus,.ai-panel select:focus,.ai-panel textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(79,70,229,.12)}
+.filters .actions{display:flex;gap:8px;flex:0 0 auto}
+.quick{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px;padding-top:14px;border-top:1px dashed var(--border)}
+.quick .q-label{font-size:12px;color:var(--muted);margin-right:2px}
+.q-btn{border:1px solid var(--border);background:#f8fafc;border-radius:999px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--muted)}
+.q-btn:hover{border-color:var(--primary);color:var(--primary)}
+.q-btn.active{background:var(--primary);border-color:var(--primary);color:#fff}
+.quick .hint{margin-left:auto;font-size:11px;color:#94a3b8}
+.ai-panel{background:var(--card);border-radius:14px;box-shadow:var(--shadow);margin-bottom:16px;border:1px solid rgba(226,232,240,.7);overflow:hidden}
+.ai-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;cursor:pointer;user-select:none}
+.ai-head h2{font-size:15px;margin:0;display:flex;align-items:center;gap:8px}
+.ai-head .badge{font-size:11px;background:var(--primary-soft);color:var(--primary);padding:2px 8px;border-radius:999px}
+.ai-head .caret{color:var(--muted);transition:.2s}
+.ai-panel.collapsed .ai-body{display:none}
+.ai-panel.collapsed .caret{transform:rotate(-90deg)}
+.ai-body{padding:0 18px 18px;border-top:1px solid #f1f5f9}
+.ai-grid{display:flex;flex-wrap:wrap;gap:14px;padding-top:16px}
+.ai-grid .field{display:flex;flex-direction:column;gap:6px;min-width:160px;flex:1 1 180px}
+.ai-grid .field.small{flex:0 1 150px}
+.dim-row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.dim{display:flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:8px;padding:7px 11px;cursor:pointer;font-size:13px}
+.dim:hover{border-color:var(--primary)}
+.dim input{width:auto!important;margin:0;padding:0!important}
+.ai-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
+.ai-actions .note{font-size:12px;color:var(--muted);margin-left:auto}
+.ai-result{margin-top:16px;border:1px solid var(--border);border-radius:12px;background:#fbfcfe;min-height:60px;padding:16px}
+.ai-result .ph{color:#94a3b8;text-align:center;padding:20px 0;font-size:13px}
+.ai-result .res-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap}
+.ai-result .res-head strong{font-size:14px}
+.ai-result .res-head .tools{display:flex;gap:8px}
+.md{font-size:13px;line-height:1.75;word-break:break-word}
+.md h1,.md h2,.md h3,.md h4{margin:18px 0 8px;line-height:1.4;color:#0f172a}
+.md h1{font-size:19px}.md h2{font-size:17px}.md h3{font-size:15px}.md h4{font-size:14px}
+.md p{margin:8px 0}
+.md ul,.md ol{margin:8px 0;padding-left:24px}
+.md li{margin:4px 0}
+.md table{border-collapse:collapse;width:100%;margin:12px 0;font-size:12px}
+.md th,.md td{border:1px solid var(--border);padding:7px 9px;text-align:left;vertical-align:top}
+.md th{background:#f1f5f9;font-weight:700}
+.md code{background:#f1f5f9;border-radius:4px;padding:1px 5px;font-family:Consolas,Monaco,monospace;font-size:12px}
+.md pre{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:12px;overflow:auto}
+.md pre code{background:none;color:inherit;padding:0}
+.md blockquote{border-left:3px solid var(--primary);margin:10px 0;padding:4px 12px;color:var(--muted);background:#f8fafc}
+.main{display:grid;grid-template-columns:300px 1fr;gap:16px;align-items:start}
+.panel{background:var(--card);border-radius:14px;box-shadow:var(--shadow);border:1px solid rgba(226,232,240,.7);overflow:hidden}
+.panel-head{padding:14px 16px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center}
+.panel-head h2{font-size:14px;margin:0}
+.panel-head .count{font-size:12px;color:var(--muted)}
+.consumer-list{max-height:72vh;overflow:auto}
+.c-item{padding:12px 16px;border-bottom:1px solid #f1f5f9;cursor:pointer;transition:.12s}
+.c-item:hover{background:#f8fafc}
+.c-item.active{background:var(--primary-soft);border-left:3px solid var(--primary)}
+.c-item .c-id{font-weight:700;font-size:14px;word-break:break-all}
+.c-item .c-acc{color:var(--muted);font-size:12px;margin-top:2px}
+.c-item .c-meta{display:flex;gap:12px;color:var(--muted);font-size:11px;margin-top:6px;flex-wrap:wrap}
+.c-item .c-meta b{color:var(--text)}
+.timeline{padding:6px 18px 18px;max-height:72vh;overflow:auto}
+.tl-toolbar{display:flex;justify-content:space-between;align-items:center;padding:12px 2px 6px;position:sticky;top:0;background:var(--card);z-index:2}
+.tl-toolbar .summary{font-size:12px;color:var(--muted)}
+.tl-toolbar .summary b{color:var(--primary)}
+.msg{display:flex;gap:10px;margin:14px 0;align-items:flex-start}
+.msg.seller,.msg.system{flex-direction:row-reverse}
+.avatar{flex:0 0 34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#fff;background:#94a3b8}
+.msg.buyer .avatar{background:#3b82f6}
+.msg.seller .avatar{background:#64748b}
+.msg.system .avatar{background:#f59e0b}
+.msg-body{max-width:78%;min-width:0}
+.msg-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:5px;font-size:11px;color:var(--muted)}
+.msg.seller .msg-meta,.msg.system .msg-meta{justify-content:flex-end}
+.msg-meta .sender{font-weight:700;color:var(--text);font-size:12px}
+.msg-meta .tag{background:#f1f5f9;border-radius:5px;padding:1px 6px;color:#475569}
+.msg-meta .tag.msg-card{background:#fef3c7;color:#92400e}
+.msg-meta .tag.file{background:#dcfce7;color:#166534}
+.msg-meta .cid{background:#ede9fe;color:#5b21b6;border-radius:5px;padding:1px 6px}
+.bubble{border-radius:12px;padding:10px 13px;background:var(--buyer-bg);color:var(--buyer-text);white-space:pre-wrap;word-break:break-word;border-top-left-radius:3px}
+.msg.seller .bubble{background:var(--seller-bg);color:var(--seller-text);border-top-left-radius:12px;border-top-right-radius:3px}
+.msg.system .bubble{background:var(--system-bg);color:var(--system-text);border-top-left-radius:12px;border-top-right-radius:3px}
+.bubble .content-text{font-size:13px}
+.bubble mark{background:#fde68a;color:#78350f;border-radius:3px;padding:0 2px}
+.media{margin-top:8px}
+.media img{max-width:260px;max-height:220px;border-radius:8px;display:block;cursor:zoom-in;border:1px solid var(--border)}
+.media a{font-size:12px;color:var(--primary);text-decoration:none;display:inline-block;margin-top:6px}
+.media a:hover{text-decoration:underline}
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:70px 20px;color:var(--muted)}
+.empty svg{opacity:.5;margin-bottom:16px}
+.empty h3{margin:0 0 8px;color:var(--text);font-size:16px}
+.empty p{margin:0;font-size:13px;max-width:380px}
+.load-more{display:block;margin:18px auto 6px}
+.toast-wrap{position:fixed;top:18px;right:18px;z-index:99;display:flex;flex-direction:column;gap:10px}
+.toast{background:var(--card);border-left:4px solid var(--primary);box-shadow:var(--shadow);border-radius:10px;padding:12px 16px;font-size:13px;min-width:220px;max-width:420px;animation:slide .25s ease}
+.toast.ok{border-left-color:var(--ok)}
+.toast.err{border-left-color:var(--danger)}
+@keyframes slide{from{transform:translateX(20px);opacity:0}to{transform:translateX(0);opacity:1}}
+.hidden{display:none!important}
+@media(max-width:860px){.main{grid-template-columns:1fr}.consumer-list{max-height:230px}.timeline{max-height:none}.msg-body{max-width:88%}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <h1><span class="dot">●</span> 聊天记录检查仪表盘</h1>
+    <div class="source-bar">
+      <span class="src-badge" id="srcBadge">本地数据 · 0 条</span>
+      <button class="btn primary" id="importBtn">＋ 追加导入表格</button>
+      <button class="btn danger" id="clearDataBtn">恢复为空白数据</button>
+      <input type="file" id="fileInput" accept=".csv,.json,text/csv,application/json" class="hidden">
+    </div>
+  </header>
+
+  <section class="stats" id="stats"></section>
+
+  <section class="filters">
+    <div class="grid">
+      <div class="field"><label for="fConsumer">消费者 ID</label><select id="fConsumer"><option value="">全部消费者</option></select></div>
+      <div class="field"><label for="fFrom">开始日期</label><input type="date" id="fFrom"></div>
+      <div class="field"><label for="fTo">结束日期</label><input type="date" id="fTo"></div>
+      <div class="field"><label for="fSender">发送方</label><input type="text" id="fSender" list="senderList" placeholder="输入或选择发送方"><datalist id="senderList"></datalist></div>
+      <div class="field wide"><label for="fKeyword">消息关键词</label><input type="text" id="fKeyword" placeholder="搜索消息内容中的关键词"></div>
+      <div class="field"><label for="fType">消息类型</label><select id="fType"><option value="">全部类型</option></select></div>
+      <div class="actions"><button class="btn" id="clearBtn">重置筛选</button></div>
+    </div>
+    <div class="quick" id="quick">
+      <span class="q-label">快捷日期</span>
+      <button class="q-btn" data-range="today">今天</button>
+      <button class="q-btn" data-range="yesterday">昨天</button>
+      <button class="q-btn" data-range="7d">近 7 天</button>
+      <button class="q-btn" data-range="30d">近 30 天</button>
+      <button class="q-btn" data-range="month">本月</button>
+      <button class="q-btn" data-range="lastmonth">上月</button>
+      <button class="q-btn" data-range="all">全部</button>
+      <span class="hint">以系统当天日期为基准，可与上方自定义日期组合</span>
+    </div>
+  </section>
+
+  <section class="ai-panel" id="aiPanel">
+    <div class="ai-head" id="aiHead">
+      <h2>AI 分析 <span class="badge">基于当前筛选结果</span></h2>
+      <span class="caret">▼</span>
+    </div>
+    <div class="ai-body">
+      <div class="ai-grid">
+        <div class="field small"><label for="aiMode">接入方式</label>
+          <select id="aiMode">
+            <option value="preset">预置厂商</option>
+            <option value="custom">自定义 OpenAI 兼容</option>
+          </select>
+        </div>
+        <div class="field small" id="presetWrap"><label for="aiPreset">服务商</label>
+          <select id="aiPreset">
+            <option value="deepseek">DeepSeek</option>
+            <option value="openai">OpenAI</option>
+            <option value="qwen">通义千问</option>
+            <option value="moonshot">Moonshot/Kimi</option>
+            <option value="zhipu">智谱 GLM</option>
+            <option value="ollama">Ollama 本地</option>
+            <option value="lmstudio">LM Studio 本地</option>
+          </select>
+        </div>
+        <div class="field wide"><label for="aiBase">API 地址（base_url）</label><input type="text" id="aiBase" placeholder="https://api.deepseek.com/v1"></div>
+        <div class="field"><label for="aiModel">模型</label><input type="text" id="aiModel" placeholder="deepseek-chat"></div>
+        <div class="field"><label for="aiKey">API Key</label><input type="password" id="aiKey" autocomplete="off" placeholder="未配置"></div>
+        <div class="field small"><label for="aiMaxRows">分析条数上限</label><input type="number" id="aiMaxRows" min="1" max="5000" value="500"></div>
+      </div>
+      <div class="dim-row" id="dims">
+        <label class="dim"><input type="checkbox" value="service_quality" checked>客服服务质量</label>
+        <label class="dim"><input type="checkbox" value="intent_insight">消费者意图洞察</label>
+        <label class="dim"><input type="checkbox" value="sales_conversion">销售与转化分析</label>
+        <label class="dim"><input type="checkbox" value="custom">自定义规则</label>
+      </div>
+      <div class="field hidden" id="customRuleWrap" style="margin-top:14px"><label for="aiCustomRule">自定义分析规则</label><textarea id="aiCustomRule" rows="3" placeholder="例如：统计每句话的响应时间，找出超过 5 分钟未回复的对话并给出改进建议"></textarea></div>
+      <div class="ai-actions">
+        <button class="btn" id="aiSaveBtn">保存配置</button>
+        <button class="btn primary" id="aiRunBtn">开始分析</button>
+        <span class="note" id="aiScopeNote">当前筛选 0 条 · 最多发送 500 条</span>
+      </div>
+      <div class="ai-result" id="aiResult"><div class="ph">配置完成后点击「开始分析」，结果将显示在这里</div></div>
+    </div>
+  </section>
+
+  <section class="main">
+    <div class="panel"><div class="panel-head"><h2>消费者列表</h2><span class="count" id="consumerCount"></span></div><div class="consumer-list" id="consumerList"></div></div>
+    <div class="panel"><div class="panel-head"><h2>聊天时间线</h2><span class="count" id="tlCount"></span></div><div class="timeline" id="timeline"></div></div>
+  </section>
+</div>
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+"use strict";
+const LS_RECORDS = "chat_dashboard_records_v2";
+const LS_AI = "chat_dashboard_ai_cfg_v2";
+const PRESETS = {
+  openai:{base_url:"https://api.openai.com/v1",model:"gpt-4o-mini"},
+  deepseek:{base_url:"https://api.deepseek.com/v1",model:"deepseek-chat"},
+  qwen:{base_url:"https://dashscope.aliyuncs.com/compatible-mode/v1",model:"qwen-plus"},
+  moonshot:{base_url:"https://api.moonshot.cn/v1",model:"moonshot-v1-8k"},
+  zhipu:{base_url:"https://open.bigmodel.cn/api/paas/v4",model:"glm-4-flash"},
+  ollama:{base_url:"http://localhost:11434/v1",model:"qwen2.5"},
+  lmstudio:{base_url:"http://localhost:1234/v1",model:"local-model"}
+};
+const DIM_INSTRUCTIONS = {
+  service_quality:`你是电商客服质检专家。请基于聊天记录评估客服服务质量，输出：
+1. 总体评分（0-100）与一句话结论
+2. 分维度评分表：响应速度、话术规范、服务态度、问题解决度、主动性（各 0-100，简述依据）
+3. 发现的 3-8 个具体问题（引用原话或时间，标注涉及的客服）
+4. 针对每个问题的可执行改进建议
+5. 表现优秀的客服及值得复用的话术
+使用 Markdown 表格与列表，务必基于给定记录，不要编造。`,
+  intent_insight:`你是用户研究分析师。请基于聊天记录分析消费者意图，输出：
+1. 核心诉求分类汇总（表格：诉求类型 / 出现次数 / 典型原话 / 占比）
+2. 消费者情绪分布（积极/中立/消极/焦虑）及触发点
+3. 高频问题 Top 10
+4. 未被满足的隐性需求
+5. 对商品、物流、页面的改进建议
+使用 Markdown，结论需可回溯到具体记录。`,
+  sales_conversion:`你是电商增长顾问。请基于聊天记录做销售转化分析，输出：
+1. 转化线索统计：价格异议、催发货、优惠诉求、成交信号、流失信号（表格：信号 / 次数 / 典型原话）
+2. 导购话术有效性评估：哪些话术促成成交，哪些导致流失
+3. 价格与优惠敏感点分析
+4. 流失原因 Top 5 及证据
+5. 提升转化率的具体话术模板与流程建议
+使用 Markdown，严格基于记录，不臆测。`
+};
+
+let DATA = loadRecords();
+let aiCfg = loadAiCfg();
+let lastAnalysis = null;
+let lastCleared = null;
+const state = { consumerId:"", from:"", to:"", sender:"", keyword:"", type:"", limit:200 };
+
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
+function hl(text,kw){ const t=esc(text); if(!kw) return t; const k=esc(kw); return k?t.split(k).join("<mark>"+k+"</mark>"):t; }
+function toast(msg,kind){
+  const d=document.createElement("div"); d.className="toast "+(kind||""); d.textContent=msg; $("toastWrap").appendChild(d);
+  setTimeout(function(){ d.style.transition="opacity .3s"; d.style.opacity="0"; setTimeout(function(){ d.remove(); },300); },3600);
+}
+function loadRecords(){ try{ const s=localStorage.getItem(LS_RECORDS); return s?JSON.parse(s):[]; }catch(e){ return []; } }
+function persistRecords(){ try{ localStorage.setItem(LS_RECORDS,JSON.stringify(DATA)); return true; }catch(e){ toast("本地存储写入失败："+e.message+"。可尝试减少数据量。","err"); return false; } }
+function loadAiCfg(){ try{ const s=localStorage.getItem(LS_AI); return s?JSON.parse(s):{}; }catch(e){ return {}; } }
+function persistAiCfg(){ try{ localStorage.setItem(LS_AI,JSON.stringify(aiCfg)); return true; }catch(e){ toast("配置保存失败："+e.message,"err"); return false; } }
+function sig(r){ return [r.consumerId,r.sender,r.type,r.content,r.file,r.time].join("\u0001"); }
+
+function buildConsumers(){
+  const map=new Map();
+  DATA.forEach(function(r){
+    let c=map.get(r.consumerId);
+    if(!c){ c={id:r.consumerId,account:r.account||"",count:0,min:"",max:""}; map.set(r.consumerId,c); }
+    c.count++;
+    if(!c.min||(r.time&&r.time<c.min)) c.min=r.time;
+    if(!c.max||(r.time&&r.time>c.max)) c.max=r.time;
+    if(!c.account&&r.account) c.account=r.account;
+  });
+  return Array.from(map.values()).sort(function(a,b){ return String(b.max).localeCompare(String(a.max)); });
+}
+function renderStats(){
+  const times=DATA.map(function(r){return r.time;}).filter(Boolean).sort();
+  const senders=new Set(), types=new Set();
+  DATA.forEach(function(r){ if(r.sender)senders.add(r.sender); if(r.type)types.add(r.type); });
+  const min=times[0]?times[0].slice(0,10):"—";
+  const max=times.length?times[times.length-1].slice(0,10):"—";
+  const cards=[
+    {label:"消费者数量",value:buildConsumers().length,sub:"唯一消费者 ID"},
+    {label:"消息总数",value:DATA.length.toLocaleString(),sub:"本地已保存记录"},
+    {label:"时间范围",value:min+" ~ "+max,small:true,sub:"最早 ~ 最新记录"},
+    {label:"发送方数量",value:senders.size,sub:"客服与买家账号"},
+    {label:"消息类型",value:types.size,sub:Array.from(types).slice(0,4).join(" / ")||"—"}
+  ];
+  $("stats").innerHTML=cards.map(function(c){return '<div class="stat"><div class="label">'+esc(c.label)+'</div><div class="value'+(c.small?" small":"")+'">'+esc(c.value)+'</div><div class="sub">'+esc(c.sub)+'</div></div>';}).join("");
+  $("srcBadge").textContent="本地数据 · "+DATA.length.toLocaleString()+" 条";
+}
+function renderFilterOptions(){
+  const consumers=buildConsumers(), sel=$("fConsumer"), cur=sel.value;
+  sel.innerHTML='<option value="">全部消费者</option>'+consumers.map(function(c){return '<option value="'+esc(c.id)+'">'+esc(c.id)+(c.account?"（"+esc(c.account)+"）":"")+"</option>";}).join("");
+  sel.value=cur;
+  $("senderList").innerHTML=Array.from(new Set(DATA.map(function(r){return r.sender;}).filter(Boolean))).sort().map(function(s){return '<option value="'+esc(s)+'"></option>';}).join("");
+  const tsel=$("fType"), tcur=tsel.value;
+  tsel.innerHTML='<option value="">全部类型</option>'+Array.from(new Set(DATA.map(function(r){return r.type;}).filter(Boolean))).sort().map(function(t){return '<option value="'+esc(t)+'">'+esc(t)+"</option>";}).join("");
+  tsel.value=tcur;
+}
+function renderConsumerList(){
+  const consumers=buildConsumers();
+  $("consumerCount").textContent=consumers.length+" 位";
+  const kw=state.keyword.trim().toLowerCase();
+  const matched=consumers.filter(function(c){
+    if(state.from&&c.max&&c.max.slice(0,10)<state.from) return false;
+    if(state.to&&c.min&&c.min.slice(0,10)>state.to) return false;
+    if(kw&&(c.id+" "+c.account).toLowerCase().indexOf(kw)===-1) return false;
+    return true;
+  });
+  if(!matched.length){
+    $("consumerList").innerHTML='<div class="empty" style="padding:40px 14px"><h3>'+(DATA.length?"没有匹配的消费者":"暂无数据")+'</h3><p>'+(DATA.length?"试试调整筛选条件。":"点击右上角「追加导入表格」开始录入聊天记录。")+'</p></div>';
+    return;
+  }
+  $("consumerList").innerHTML=matched.map(function(c){
+    const active=state.consumerId===c.id;
+    return '<div class="c-item'+(active?" active":"")+'" data-id="'+esc(c.id)+'"><div class="c-id">'+esc(c.id)+'</div>'+(c.account?'<div class="c-acc">'+esc(c.account)+'</div>':"")+'<div class="c-meta"><span>消息 <b>'+c.count+'</b></span><span>'+esc((c.min||"—").slice(0,10))+' ~ '+esc((c.max||"—").slice(0,10))+'</span></div></div>';
+  }).join("");
+  Array.prototype.forEach.call($("consumerList").querySelectorAll(".c-item"),function(el){
+    el.addEventListener("click",function(){
+      state.consumerId=(state.consumerId===el.dataset.id)?"":el.dataset.id;
+      state.limit=200; $("fConsumer").value=state.consumerId; renderConsumerList(); renderTimeline(); updateAiScope();
+    });
+  });
+}
+function getFiltered(){
+  const kw=state.keyword.trim().toLowerCase(), sd=state.sender.trim().toLowerCase();
+  return DATA.filter(function(r){
+    if(state.consumerId&&r.consumerId!==state.consumerId) return false;
+    if(state.from&&(!r.time||r.time.slice(0,10)<state.from)) return false;
+    if(state.to&&(!r.time||r.time.slice(0,10)>state.to)) return false;
+    if(state.type&&r.type!==state.type) return false;
+    if(sd&&(r.sender||"").toLowerCase().indexOf(sd)===-1) return false;
+    if(kw&&((r.content||"")+" "+(r.sender||"")+" "+(r.file||"")+" "+(r.consumerId||"")).toLowerCase().indexOf(kw)===-1) return false;
+    return true;
+  }).sort(function(a,b){ return String(a.time).localeCompare(String(b.time)); });
+}
+function mediaHtml(r){
+  let url=(r.file||"").trim();
+  if(!/^https?:/i.test(url)){ try{ const c=JSON.parse(r.content||""); if(c&&c.url)url=c.url; }catch(e){} }
+  if(!/^https?:/i.test(url)) return "";
+  return '<div class="media"><img src="'+esc(url)+'" alt="附件" loading="lazy" onclick="window.open(this.src,\'_blank\')"><a href="'+esc(url)+'" target="_blank" rel="noopener">查看原图 / 附件 ↗</a></div>';
+}
+function renderTimeline(){
+  const list=getFiltered();
+  $("tlCount").textContent=list.length.toLocaleString()+" 条";
+  const box=$("timeline");
+  if(!list.length){
+    box.innerHTML='<div class="empty"><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><h3>'+(DATA.length?"没有符合条件的聊天记录":"暂无聊天记录")+'</h3><p>'+(DATA.length?"调整消费者 ID、日期、发送方或关键词后再试。":"点击右上角「追加导入表格」导入 CSV / JSON 文件，数据会自动保存在本机浏览器中。")+'</p></div>';
+    return;
+  }
+  const shown=list.slice(0,state.limit), isAll=!state.consumerId;
+  let html='<div class="tl-toolbar"><span class="summary">共 <b>'+list.length.toLocaleString()+'</b> 条记录，当前显示前 '+shown.length.toLocaleString()+' 条 · 按时间升序</span></div>';
+  html+=shown.map(function(r){
+    const isBuyer=r.account&&r.sender===r.account;
+    const isSystem=!isBuyer&&(/助手|系统/.test(r.sender||"")||r.type==="消息卡片");
+    const role=isBuyer?"buyer":(isSystem?"system":"seller");
+    const avatarText=isBuyer?"买":(isSystem?"系":"客");
+    let body="", content=(r.content||"").trim(), media=mediaHtml(r);
+    const isJsonCard=r.type==="消息卡片"&&/^\{/.test(content);
+    if(content&&!(isJsonCard&&media)) body+='<div class="content-text">'+hl(r.content,state.keyword.trim())+'</div>';
+    body+=media;
+    if(!body) body='<div class="content-text" style="opacity:.6">（无文本内容）</div>';
+    const cls=r.type==="消息卡片"?"msg-card":(r.type==="文件"||r.type==="图片"?"file":"");
+    return '<div class="msg '+role+'"><div class="avatar">'+avatarText+'</div><div class="msg-body"><div class="msg-meta"><span class="sender">'+esc(r.sender||"未知发送方")+'</span><span class="tag '+cls+'">'+esc(r.type||"消息")+'</span><span>'+esc(r.time||"无时间")+'</span>'+(isAll?'<span class="cid">ID '+esc(r.consumerId)+'</span>':"")+'</div><div class="bubble">'+body+'</div></div></div>';
+  }).join("");
+  if(list.length>shown.length) html+='<button class="btn load-more" id="loadMore">显示更多（还有 '+(list.length-shown.length).toLocaleString()+' 条）</button>';
+  box.innerHTML=html;
+  const lm=$("loadMore"); if(lm) lm.addEventListener("click",function(){ state.limit+=200; renderTimeline(); });
+}
+function renderAll(){ renderStats(); renderFilterOptions(); renderConsumerList(); renderTimeline(); updateAiScope(); }
+
+function refreshFilter(k){ return function(){ state[k]=$(this).value; state.limit=200; if(k==="from"||k==="to") clearQuickActive(); renderConsumerList(); renderTimeline(); updateAiScope(); }; }
+["fConsumer","fFrom","fTo","fSender","fKeyword","fType"].forEach(function(id){
+  const key={fConsumer:"consumerId",fFrom:"from",fTo:"to",fSender:"sender",fKeyword:"keyword",fType:"type"}[id];
+  $(id).addEventListener("input",refreshFilter(key)); $(id).addEventListener("change",refreshFilter(key));
+});
+$("clearBtn").addEventListener("click",function(){
+  ["fConsumer","fFrom","fTo","fSender","fKeyword","fType"].forEach(function(id){$(id).value="";});
+  state.consumerId="";state.from="";state.to="";state.sender="";state.keyword="";state.type="";state.limit=200;
+  clearQuickActive(); renderConsumerList(); renderTimeline(); updateAiScope();
+});
+function clearQuickActive(){ Array.prototype.forEach.call(document.querySelectorAll(".q-btn"),function(b){b.classList.remove("active");}); }
+function pad(n){ return String(n).padStart(2,"0"); }
+function fmt(d){ return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate()); }
+Array.prototype.forEach.call(document.querySelectorAll(".q-btn"),function(btn){
+  btn.addEventListener("click",function(){
+    const t=new Date(), k=btn.dataset.range; let from="",to="";
+    if(k==="today"){ from=to=fmt(t); }
+    if(k==="yesterday"){ const d=new Date(t); d.setDate(d.getDate()-1); from=to=fmt(d); }
+    if(k==="7d"){ const d=new Date(t); d.setDate(d.getDate()-6); from=fmt(d); to=fmt(t); }
+    if(k==="30d"){ const d=new Date(t); d.setDate(d.getDate()-29); from=fmt(d); to=fmt(t); }
+    if(k==="month"){ from=fmt(new Date(t.getFullYear(),t.getMonth(),1)); to=fmt(t); }
+    if(k==="lastmonth"){ const y=t.getFullYear(),m=t.getMonth(); from=fmt(new Date(y,m-1,1)); to=fmt(new Date(y,m,0)); }
+    if(k==="all"){ from=to=""; }
+    $("fFrom").value=from; $("fTo").value=to; state.from=from; state.to=to; state.limit=200;
+    clearQuickActive(); btn.classList.add("active"); renderConsumerList(); renderTimeline(); updateAiScope();
+  });
+});
+
+/* ---------- 导入 / 清空 ---------- */
+$("importBtn").addEventListener("click",function(){ $("fileInput").click(); });
+$("fileInput").addEventListener("change",function(e){
+  const file=e.target.files&&e.target.files[0]; if(!file) return;
+  const reader=new FileReader();
+  reader.onload=function(ev){
+    try{
+      const text=String(ev.target.result||"");
+      let parsed;
+      if(/\.json$/i.test(file.name)){ const obj=JSON.parse(text); parsed=Array.isArray(obj)?obj:(obj.records||obj.data||[]); }
+      else parsed=parseCSV(text);
+      const recs=normalizeRows(parsed);
+      if(!recs.length) throw new Error("未解析到有效数据行，请检查文件是否包含表头与数据。");
+      const seen=new Set(DATA.map(sig)); let added=0,dup=0;
+      recs.forEach(function(r){ const s=sig(r); if(seen.has(s)){dup++;return;} seen.add(s); DATA.push(r); added++; });
+      if(!persistRecords()){ DATA=DATA.slice(0,DATA.length-added); return; }
+      renderAll();
+      toast("追加完成：新增 "+added+" 条，跳过重复 "+dup+" 条，当前共 "+DATA.length+" 条","ok");
+    }catch(err){ toast("导入失败："+(err&&err.message?err.message:"文件格式无法识别"),"err"); }
+    $("fileInput").value="";
+  };
+  reader.onerror=function(){ toast("导入失败：文件读取出错。","err"); };
+  reader.readAsText(file,"UTF-8");
+});
+$("clearDataBtn").addEventListener("click",function(){
+  if(!DATA.length){ toast("当前已经是空白数据。","ok"); return; }
+  if(!confirm("确定清空全部 "+DATA.length.toLocaleString()+" 条聊天记录？此操作会删除浏览器本地保存的数据。")) return;
+  lastCleared=DATA.slice(); DATA=[];
+  try{ localStorage.removeItem(LS_RECORDS); }catch(e){}
+  renderAll();
+  toast("已恢复为空白数据。可在下次导入前继续录入新表格。","ok");
+});
+function parseCSV(text){
+  text=String(text).replace(/^\uFEFF/,"");
+  const rows=[]; let row=[],field="",i=0,inQ=false;
+  while(i<text.length){
+    const ch=text[i];
+    if(inQ){ if(ch==='"'){ if(text[i+1]==='"'){field+='"';i+=2;continue;} inQ=false;i++;continue; } field+=ch;i++;continue; }
+    if(ch==='"'){inQ=true;i++;continue;}
+    if(ch===','){row.push(field);field="";i++;continue;}
+    if(ch==='\r'){ if(text[i+1]==='\n')i++; row.push(field);field="";rows.push(row);row=[];i++;continue; }
+    if(ch==='\n'){row.push(field);field="";rows.push(row);row=[];i++;continue;}
+    field+=ch;i++;
+  }
+  if(field.length||row.length){row.push(field);rows.push(row);}
+  return rows.filter(function(r){return r.some(function(x){return String(x).trim()!=="";});});
+}
+function normKey(k){return String(k||"").replace(/[\s_\-]/g,"").toLowerCase();}
+const ALIAS={
+  consumerId:["消费者id","消费者编号","买家id","客户id","用户id","consumerid","buyerid","userid"],
+  account:["消费者账号","买家账号","客户账号","账号","昵称","account","username","nickname"],
+  sender:["发送方","发送者","发言人","角色","sender","from","role"],
+  type:["消息类型","类型","messagetype","msgtype","type"],
+  content:["消息内容","内容","正文","content","message","text","msg"],
+  file:["文件","附件","图片地址","file","attachment","image","url"],
+  time:["发送时间","时间","日期","创建时间","time","date","createdat","timestamp"]
+};
+function normalizeRows(rows){
+  if(!rows||!rows.length)return [];
+  const header=rows[0].map(normKey);
+  function col(f){ const a=ALIAS[f].map(normKey); for(let i=0;i<header.length;i++){if(a.indexOf(header[i])!==-1)return i;} return -1; }
+  const ix={consumerId:col("consumerId"),account:col("account"),sender:col("sender"),type:col("type"),content:col("content"),file:col("file"),time:col("time")};
+  if(ix.consumerId===-1) throw new Error("缺少“消费者ID”列（可用别名：消费者ID / buyer_id / user_id 等）。当前列："+rows[0].join("、"));
+  const out=[];
+  for(let i=1;i<rows.length;i++){
+    const r=rows[i], get=function(k){return ix[k]>=0?String(r[ix[k]]==null?"":r[ix[k]]):"";};
+    const cid=get("consumerId").trim(); if(!cid)continue;
+    out.push({account:get("account").trim(),consumerId:cid,sender:get("sender").trim(),type:get("type").trim()||"文本",content:get("content"),file:get("file").trim(),time:get("time").trim()});
+  }
+  return out;
+}
+
+/* ---------- AI 分析 ---------- */
+$("aiHead").addEventListener("click",function(){ $("aiPanel").classList.toggle("collapsed"); });
+function fillAiForm(){
+  const mode=aiCfg.mode||"preset", preset=aiCfg.preset||"deepseek";
+  $("aiMode").value=mode; $("aiPreset").value=preset;
+  $("aiBase").value=aiCfg.base_url||PRESETS[preset].base_url;
+  $("aiModel").value=aiCfg.model||PRESETS[preset].model;
+  $("aiKey").value=""; $("aiKey").placeholder=aiCfg.api_key?"已配置（留空表示不修改）":"输入 API Key";
+  $("aiMaxRows").value=aiCfg.max_rows||500;
+  $("aiCustomRule").value=aiCfg.custom_rule||"";
+  Array.prototype.forEach.call(document.querySelectorAll(".dim input"),function(c){ c.checked=(aiCfg.dimensions||["service_quality"]).indexOf(c.value)!==-1; });
+  toggleModeFields(); toggleCustomRule();
+}
+function collectAiCfg(){
+  const mode=$("aiMode").value, preset=$("aiPreset").value;
+  const dims=Array.prototype.filter.call(document.querySelectorAll(".dim input"),function(c){return c.checked;}).map(function(c){return c.value;});
+  aiCfg={mode:mode,preset:preset,base_url:$("aiBase").value.trim(),model:$("aiModel").value.trim(),
+    api_key:$("aiKey").value.trim()||aiCfg.api_key||"",
+    max_rows:Math.max(1,Math.min(5000,Number($("aiMaxRows").value)||500)),
+    custom_rule:$("aiCustomRule").value.trim(),dimensions:dims};
+  return aiCfg;
+}
+function toggleModeFields(){
+  const mode=$("aiMode").value;
+  $("presetWrap").classList.toggle("hidden",mode!=="preset");
+}
+function toggleCustomRule(){
+  const c=Array.prototype.find.call(document.querySelectorAll(".dim input"),function(x){return x.value==="custom"&&x.checked;});
+  $("customRuleWrap").classList.toggle("hidden",!c);
+}
+$("aiMode").addEventListener("change",function(){
+  toggleModeFields();
+  if(this.value==="preset") applyPreset($("aiPreset").value);
+});
+$("aiPreset").addEventListener("change",function(){ applyPreset(this.value); });
+function applyPreset(k){ const p=PRESETS[k]; if(p){ $("aiBase").value=p.base_url; $("aiModel").value=p.model; } }
+document.querySelectorAll(".dim input").forEach(function(c){ c.addEventListener("change",toggleCustomRule); });
+$("aiSaveBtn").addEventListener("click",function(){ collectAiCfg(); if(persistAiCfg()){ toast("AI 配置已保存到本地浏览器。","ok"); fillAiForm(); } });
+function updateAiScope(){ $("aiScopeNote").textContent="当前筛选 "+getFiltered().length.toLocaleString()+" 条 · 最多发送 "+(Number($("aiMaxRows").value)||500)+" 条"; }
+$("aiMaxRows").addEventListener("input",updateAiScope);
+
+function buildUserPrompt(rows,filterDesc){
+  const lines=rows.map(function(r,i){
+    const head="["+(i+1)+"] "+r.time+" | 消费者:"+r.consumerId+" | 发送方:"+r.sender+" | 类型:"+r.type;
+    const body=(r.content||"").trim()||(r.file?"[附件] "+r.file:"(空)");
+    return head+"\n"+body;
+  });
+  return "以下是筛选出的聊天记录（共 "+rows.length+" 条"+(filterDesc?"，筛选条件："+filterDesc:"")+"）：\n\n"+lines.join("\n\n")+"\n\n请严格依据上述记录完成分析。若某方面信息不足，请明确说明“记录中未体现”，不要编造。";
+}
+function buildFilterDesc(){
+  const p=[];
+  if(state.consumerId)p.push("消费者="+state.consumerId);
+  if(state.sender)p.push("发送方="+state.sender);
+  if(state.keyword)p.push("关键词="+state.keyword);
+  if(state.from)p.push("起始="+state.from);
+  if(state.to)p.push("截止="+state.to);
+  if(state.type)p.push("类型="+state.type);
+  return p.join("；");
+}
+function buildMessages(dim,rows,cfg){
+  let instruction=DIM_INSTRUCTIONS[dim]||"";
+  if(dim==="custom"){ instruction=cfg.custom_rule||""; if(!instruction) throw new Error("自定义规则为空，请先在下方填写自定义分析规则"); }
+  return [{role:"system",content:instruction+"\n\n请输出结构清晰、可直接阅读的 Markdown 报告。"},{role:"user",content:buildUserPrompt(rows,buildFilterDesc())}];
+}
+function normalizeBase(u){ let x=String(u||"").trim().replace(/\/+$/,""); if(!x)throw new Error("API 地址为空"); if(/\/chat\/completions$/.test(x))x=x.replace(/\/chat\/completions$/,""); return x; }
+async function callAI(messages,cfg){
+  const url=normalizeBase(cfg.base_url)+"/chat/completions";
+  const headers={"Content-Type":"application/json"};
+  if(cfg.api_key) headers.Authorization="Bearer "+cfg.api_key;
+  const body={model:cfg.model||"gpt-4o-mini",messages:messages,temperature:0.3,max_tokens:3000,stream:false};
+  let resp,text;
+  try{
+    resp=await fetch(url,{method:"POST",headers:headers,body:JSON.stringify(body)});
+    text=await resp.text();
+  }catch(e){
+    throw new Error("请求失败："+e.message+"。若为 CORS 跨域错误，请改用支持浏览器直连的服务商，或使用本地模型（Ollama / LM Studio）。");
+  }
+  let data; try{data=JSON.parse(text);}catch(e){throw new Error("返回非 JSON 内容（HTTP "+resp.status+"）："+text.slice(0,300));}
+  if(!resp.ok){ const m=data.error&&data.error.message||data.message||JSON.stringify(data).slice(0,300); throw new Error("AI 接口错误（HTTP "+resp.status+"）："+m); }
+  const content=data.choices&&data.choices[0]&&data.choices[0].message&&data.choices[0].message.content;
+  if(!content) throw new Error("AI 返回内容为空"+(data.error?"："+data.error:""));
+  return {content:String(content),model:data.model||cfg.model||"",usage:data.usage||null};
+}
+$("aiRunBtn").addEventListener("click",async function(){
+  const cfg=collectAiCfg();
+  const rows=getFiltered();
+  if(!rows.length){ toast("当前筛选没有聊天记录，无法分析。","err"); return; }
+  if(!cfg.dimensions.length){ toast("请至少选择一个分析维度。","err"); return; }
+  if(!/localhost|127\.0\.0\.1/i.test(cfg.base_url)&&!cfg.api_key){
+    toast("请先填写 API Key（本地模型可留空）。","err"); return;
+  }
+  const use=rows.slice(0,cfg.max_rows);
+  const box=$("aiResult");
+  box.innerHTML='<div class="ph">分析中，共 '+use.length+' 条记录，请稍候…</div>';
+  $("aiRunBtn").disabled=true; $("aiRunBtn").textContent="分析中…";
+  const parts=[];
+  try{
+    for(const dim of cfg.dimensions){
+      const messages=buildMessages(dim,use,cfg);
+      const res=await callAI(messages,cfg);
+      parts.push({dim:dim,model:res.model,usage:res.usage,content:res.content});
+    }
+    lastAnalysis={parts:parts,count:use.length,filter:buildFilterDesc()};
+    renderAnalysis();
+    toast("分析完成，共 "+parts.length+" 个维度。","ok");
+  }catch(err){
+    box.innerHTML='<div class="ph" style="color:#b91c1c">分析失败：'+esc(err.message)+'</div>';
+    toast("分析失败："+err.message,"err");
+  }finally{
+    $("aiRunBtn").disabled=false; $("aiRunBtn").textContent="开始分析";
+  }
+});
+const DIM_LABELS={service_quality:"客服服务质量",intent_insight:"消费者意图洞察",sales_conversion:"销售与转化分析",custom:"自定义规则"};
+function renderAnalysis(){
+  if(!lastAnalysis)return;
+  const box=$("aiResult");
+  box.innerHTML='<div class="res-head"><strong>分析结果 · '+lastAnalysis.count+' 条记录'+(lastAnalysis.filter?" · "+esc(lastAnalysis.filter):"")+'</strong><div class="tools"><button class="btn" id="copyAnalysis">复制全部</button><button class="btn" id="dlAnalysis">下载 .md</button></div></div>'
+    +lastAnalysis.parts.map(function(p,i){return '<div class="res-block"><h3 style="font-size:15px;margin:14px 0 6px">'+esc(DIM_LABELS[p.dim]||p.dim)+(p.model?' <span style="font-size:11px;color:#94a3b8;font-weight:400">'+esc(p.model)+'</span>':"")+'</h3><div class="md">'+mdToHtml(p.content)+'</div></div>'+(i<lastAnalysis.parts.length-1?'<hr style="border:0;border-top:1px dashed #e2e8f0;margin:18px 0">':"");}).join("");
+  $("copyAnalysis").addEventListener("click",function(){
+    const txt=lastAnalysis.parts.map(function(p){return "## "+DIM_LABELS[p.dim]+"\n\n"+p.content;}).join("\n\n---\n\n");
+    if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(txt).then(function(){toast("已复制到剪贴板。","ok");},function(){fallbackCopy(txt);}); }
+    else fallbackCopy(txt);
+  });
+  $("dlAnalysis").addEventListener("click",function(){
+    const txt="# 聊天记录 AI 分析\n\n记录数："+lastAnalysis.count+"\n筛选条件："+(lastAnalysis.filter||"无")+"\n\n"+lastAnalysis.parts.map(function(p){return "## "+DIM_LABELS[p.dim]+"\n\n"+p.content;}).join("\n\n---\n\n");
+    const blob=new Blob([txt],{type:"text/markdown;charset=utf-8"}),a=document.createElement("a");
+    a.href=URL.createObjectURL(blob); a.download="聊天记录分析_"+fmt(new Date())+".md"; a.click(); URL.revokeObjectURL(a.href);
+  });
+}
+function fallbackCopy(txt){
+  const ta=document.createElement("textarea"); ta.value=txt; document.body.appendChild(ta); ta.select();
+  try{ document.execCommand("copy"); toast("已复制到剪贴板。","ok"); }catch(e){ toast("复制失败，请手动选择文本。","err"); }
+  ta.remove();
+}
+function mdInline(s){
+  return esc(s).replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>").replace(/(^|[^*])\*([^*]+)\*/g,"$1<em>$2</em>");
+}
+function mdToHtml(src){
+  const lines=String(src||"").replace(/\r/g,"").split("\n"); let out="",i=0,listType="";
+  function closeList(){ if(listType){out+="</"+listType+">";listType="";} }
+  while(i<lines.length){
+    const line=lines[i];
+    if(/^\s*```/.test(line)){
+      closeList(); i++; let code="";
+      while(i<lines.length&&!/^\s*```/.test(lines[i])){ code+=esc(lines[i])+"\n"; i++; }
+      i++; out+="<pre><code>"+code+"</code></pre>"; continue;
+    }
+    const t=line.trim();
+    if(!t){ closeList(); i++; continue; }
+    if(/^\|(.+)\|$/.test(t)&&i+1<lines.length&&/^\|[\s:\-\|]+\|$/.test(lines[i+1].trim())){
+      closeList();
+      const head=t.slice(1,-1).split("|").map(function(x){return x.trim();}); i+=2; const rows=[];
+      while(i<lines.length&&/^\|(.+)\|$/.test(lines[i].trim())){ rows.push(lines[i].trim().slice(1,-1).split("|").map(function(x){return x.trim();})); i++; }
+      out+="<table><thead><tr>"+head.map(function(h){return "<th>"+mdInline(h)+"</th>";}).join("")+"</tr></thead><tbody>"+rows.map(function(r){return "<tr>"+r.map(function(c){return "<td>"+mdInline(c)+"</td>";}).join("")+"</tr>";}).join("")+"</tbody></table>";
+      continue;
+    }
+    const h=t.match(/^(#{1,4})\s+(.*)$/);
+    if(h){ closeList(); const lv=h[1].length; out+="<h"+lv+">"+mdInline(h[2])+"</h"+lv+">"; i++; continue; }
+    const ul=t.match(/^[-*+]\s+(.*)$/);
+    if(ul){ if(listType!=="ul"){closeList();out+="<ul>";listType="ul";} out+="<li>"+mdInline(ul[1])+"</li>"; i++; continue; }
+    const ol=t.match(/^\d+[\.、]\s+(.*)$/);
+    if(ol){ if(listType!=="ol"){closeList();out+="<ol>";listType="ol";} out+="<li>"+mdInline(ol[1])+"</li>"; i++; continue; }
+    const bq=t.match(/^>\s?(.*)$/);
+    if(bq){ closeList(); out+="<blockquote>"+mdInline(bq[1])+"</blockquote>"; i++; continue; }
+    closeList(); out+="<p>"+mdInline(t)+"</p>"; i++;
+  }
+  closeList(); return out;
+}
+
+fillAiForm(); renderAll();
+</script>
+</body>
+</html>
