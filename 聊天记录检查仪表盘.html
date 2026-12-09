@@ -77,6 +77,42 @@ header.top h1 .dot{color:var(--primary)}
 .prov-item .p-ops button:hover{border-color:var(--primary);color:var(--primary)}
 .prov-form{margin-top:12px;padding:14px;border:1px dashed var(--border);border-radius:10px;background:#fbfcfe}
 .prov-form-title{font-weight:700;font-size:13px;margin-bottom:10px}
+.prov-item .p-tag{display:inline-block;font-size:10px;font-weight:500;color:#64748b;background:#f1f5f9;border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:1px}
+.prov-item .p-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-left:6px;vertical-align:1px}
+.prov-tabs{display:flex;gap:22px;border-bottom:1px solid var(--border);margin-bottom:14px}
+.prov-tabs button{border:0;background:none;padding:8px 2px;font-size:12.5px;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.prov-tabs button.active{color:var(--text);font-weight:700;border-bottom-color:var(--primary)}
+.p-desc{color:#64748b;font-size:11.5px;line-height:1.65;margin:0 0 12px}
+.p-hint{color:#94a3b8;font-size:11px;margin-top:4px;line-height:1.5}
+.p-warn{color:#b45309;font-size:11px;margin-top:5px;line-height:1.5}
+.p-note{color:#94a3b8;font-size:11px;margin:2px 0 8px;padding:8px 10px;background:#f8fafc;border-radius:8px;line-height:1.5}
+.pv-adv{margin:12px 0 0;border-top:1px dashed var(--border);padding-top:10px}
+.pv-adv summary{cursor:pointer;font-size:12px;color:#64748b;list-style:none}
+.pv-adv summary::-webkit-details-marker{display:none}
+.pv-adv summary:before{content:"› ";display:inline-block;transition:.15s}
+.pv-adv[open] summary:before{transform:rotate(90deg)}
+.pv-adv .field{margin-top:10px}
+.pv-model-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.pv-model-row input{flex:1}
+.pv-model-row button{border:1px solid var(--border);background:#fff;border-radius:6px;padding:6px 10px;font-size:11px;cursor:pointer;color:#b91c1c}
+.pv-model-block{margin-top:4px;border-top:1px dashed var(--border);padding-top:12px}
+.pv-model-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.pv-model-head>label{font-size:12px;color:var(--muted)}
+.pv-fetch{border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px;background:#fff}
+.pv-fetch-head{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--muted);margin-bottom:8px}
+.pv-fetch-ops button{border:0;background:none;color:var(--primary);font-size:11.5px;cursor:pointer;margin-left:10px;padding:0}
+.pv-fetch-ops button:hover{text-decoration:underline}
+.pv-fetch-list{max-height:190px;overflow:auto;display:flex;flex-direction:column;gap:2px;margin-bottom:10px}
+.pv-fetch-list label{display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;color:var(--text);padding:4px 2px;border-radius:6px}
+.pv-fetch-list label:hover{background:#f8fafc}
+.pv-fetch-list input{width:auto!important;margin:0;flex:0 0 auto}
+.pv-fetch-list .m-id{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+.pv-fetch-list .m-name{color:var(--muted);font-size:11px;margin-left:auto}
+.prov-form .field{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+.prov-form .field>label{font-size:12px;color:var(--muted)}
+.prov-form .field input,.prov-form .field select{width:100%;box-sizing:border-box}
+.q{display:inline-flex;width:13px;height:13px;border-radius:50%;background:#e2e8f0;color:#64748b;font-size:9px;align-items:center;justify-content:center;cursor:help;margin-left:2px;font-weight:700}
+@media(max-width:860px){.prov-tabs{gap:14px}}
 .ai-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .ai-actions .note{font-size:12px;color:var(--muted);margin-left:auto}
 .ai-result{margin-top:16px;border:1px solid var(--border);border-radius:12px;background:#fbfcfe;min-height:60px;padding:16px}
@@ -211,31 +247,60 @@ header.top h1 .dot{color:var(--primary)}
       <div class="prov-list" id="provList"></div>
       <div class="prov-form hidden" id="provForm">
         <div class="prov-form-title" id="provFormTitle">添加模型供应商</div>
-        <div class="ai-grid" style="padding-top:0">
-          <div class="field"><label for="pvName">名称</label><input type="text" id="pvName" placeholder="例如：DeepSeek 主力"></div>
-          <div class="field small"><label for="pvType">供应商类型</label>
-            <select id="pvType">
-              <option value="deepseek">DeepSeek</option>
-              <option value="openai">OpenAI</option>
-              <option value="qwen">通义千问</option>
-              <option value="moonshot">Moonshot/Kimi</option>
-              <option value="zhipu">智谱 GLM</option>
-              <option value="ollama">Ollama 本地</option>
-              <option value="lmstudio">LM Studio 本地</option>
-              <option value="custom">自定义（OpenAI 兼容）</option>
+        <div class="prov-tabs">
+          <button type="button" class="active" data-tab="catalog">第三方模型提供商</button>
+          <button type="button" data-tab="custom">自定义模型 API</button>
+        </div>
+        <div id="paneCatalog">
+          <p class="p-desc">从内置目录中选择 OpenAI、Anthropic、Kimi 等提供商，填入其 API 密钥，再点击下方「获取可用模型」。</p>
+          <div class="field"><label for="pvCatalog">提供商</label><select id="pvCatalog"></select></div>
+          <div class="field"><label for="pvCatKey">API 密钥 <span class="q" title="密钥只保存在本机浏览器 localStorage，不会发送到任何第三方服务器。">?</span></label><input type="password" id="pvCatKey" autocomplete="off" placeholder=""><div class="p-warn hidden" id="pvCatWarn"></div></div>
+          <details class="pv-adv">
+            <summary>自定义设置</summary>
+            <div class="field"><label for="pvCatBase">API 地址</label><input type="text" id="pvCatBase" placeholder="https://..."></div>
+            <div class="field"><label for="pvCatMax">最大输出 tokens</label><input type="number" id="pvCatMax" min="100" max="128000" value="3000"></div>
+          </details>
+        </div>
+        <div id="paneCustom" class="hidden">
+          <p class="p-desc">连接中转站、自部署服务或其他兼容 OpenAI / Anthropic / Gemini 协议的接口，需填写 API 地址、协议和模型。</p>
+          <div class="field"><label for="pvId">Provider ID</label><input type="text" id="pvId" placeholder="acme-gateway"><div class="p-hint">以小写字母开头的标识，在请求中唯一标识该提供商，并用于派生凭据名。</div></div>
+          <div class="field"><label for="pvName">显示名称</label><input type="text" id="pvName" placeholder="显示名称"></div>
+          <div class="field"><label for="pvBase">API 地址</label><input type="text" id="pvBase" placeholder="https://gateway-example/v1"></div>
+          <div class="field"><label for="pvProtocol">API 协议</label>
+            <select id="pvProtocol">
+              <option value="openai-chat">OpenAI Chat Completions</option>
+              <option value="openai-responses">OpenAI Responses</option>
+              <option value="anthropic">Anthropic Messages</option>
+              <option value="gemini">Gemini API</option>
             </select>
           </div>
-          <div class="field wide"><label for="pvBase">API 地址（base_url）</label><input type="text" id="pvBase" placeholder="https://api.deepseek.com/v1"></div>
-          <div class="field"><label for="pvModel">模型 ID</label><input type="text" id="pvModel" placeholder="deepseek-chat"></div>
-          <div class="field"><label for="pvKey">API Key</label><input type="password" id="pvKey" autocomplete="off" placeholder="本地模型可留空"></div>
-          <div class="field small"><label for="pvMaxTokens">最大输出 tokens</label><input type="number" id="pvMaxTokens" min="100" max="128000" value="3000"></div>
+          <div class="field"><label for="pvKey">API 密钥</label><input type="password" id="pvKey" autocomplete="off" placeholder="本地服务可留空"></div>
+          <div class="field"><label for="pvMaxTokens">最大输出 tokens</label><input type="number" id="pvMaxTokens" min="100" max="128000" value="3000"></div>
+        </div>
+        <div class="pv-model-block">
+          <div class="pv-model-head">
+            <label>模型</label>
+            <button type="button" class="btn" id="pvFetchModels">获取可用模型</button>
+          </div>
+          <div class="p-note" id="pvModelNote">点击「获取可用模型」可从接口拉取；也可手动填写模型 ID，目录外 ID 仍可直接发送。</div>
+          <div class="pv-fetch hidden" id="pvFetchBox">
+            <div class="pv-fetch-head">
+              <span id="pvFetchInfo">已获取 0 个模型</span>
+              <span class="pv-fetch-ops"><button type="button" id="pvFetchAll">全选</button><button type="button" id="pvFetchNone">清空</button><button type="button" id="pvFetchClose">收起</button></span>
+            </div>
+            <div class="pv-fetch-list" id="pvFetchList"></div>
+            <button type="button" class="btn primary" id="pvFetchApply">应用到模型列表</button>
+          </div>
+          <div id="pvModels"></div>
+          <button type="button" class="btn" id="pvAddModel">＋ 添加模型</button>
         </div>
         <div class="ai-actions">
-          <button class="btn primary" id="provSaveBtn">保存供应商</button>
+          <button class="btn primary" id="provSaveBtn">创建提供商</button>
           <button class="btn" id="provCancelBtn">取消</button>
         </div>
       </div>
       <div class="ai-grid" style="margin-top:14px">
+        <div class="field"><label for="aiModel">使用模型</label><select id="aiModel"></select></div>
         <div class="field small"><label for="aiMaxRows">分析条数上限</label><input type="number" id="aiMaxRows" min="1" max="5000" value="500"></div>
       </div>
       <div class="dim-row" id="dims">
@@ -264,16 +329,23 @@ header.top h1 .dot{color:var(--primary)}
 "use strict";
 const LS_RECORDS = "chat_dashboard_records_v2";
 const LS_AI = "chat_dashboard_ai_cfg_v3";
-const PRESETS = {
-  openai:{label:"OpenAI",base_url:"https://api.openai.com/v1",model:"gpt-4o-mini"},
-  deepseek:{label:"DeepSeek",base_url:"https://api.deepseek.com/v1",model:"deepseek-chat"},
-  qwen:{label:"通义千问",base_url:"https://dashscope.aliyuncs.com/compatible-mode/v1",model:"qwen-plus"},
-  moonshot:{label:"Moonshot/Kimi",base_url:"https://api.moonshot.cn/v1",model:"moonshot-v1-8k"},
-  zhipu:{label:"智谱 GLM",base_url:"https://open.bigmodel.cn/api/paas/v4",model:"glm-4-flash"},
-  ollama:{label:"Ollama 本地",base_url:"http://localhost:11434/v1",model:"qwen2.5"},
-  lmstudio:{label:"LM Studio 本地",base_url:"http://localhost:1234/v1",model:"local-model"},
-  custom:{label:"自定义（OpenAI 兼容）",base_url:"",model:""}
+const CATALOG = {
+  openai:{label:"OpenAI",protocol:"openai-chat",base_url:"https://api.openai.com/v1",models:["gpt-4o-mini"],keyEnv:"OPENAI_API_KEY"},
+  anthropic:{label:"Anthropic",protocol:"anthropic",base_url:"https://api.anthropic.com/v1",models:["claude-3-5-haiku-20241022"],keyEnv:"ANTHROPIC_API_KEY"},
+  "google-gemini":{label:"Google Gemini",protocol:"gemini",base_url:"https://generativelanguage.googleapis.com/v1beta",models:["gemini-2.0-flash"],keyEnv:"GEMINI_API_KEY"},
+  deepseek:{label:"DeepSeek",protocol:"openai-chat",base_url:"https://api.deepseek.com/v1",models:["deepseek-chat"],keyEnv:"DEEPSEEK_API_KEY"},
+  moonshot:{label:"Moonshot / Kimi",protocol:"openai-chat",base_url:"https://api.moonshot.cn/v1",models:["moonshot-v1-8k"],keyEnv:"MOONSHOT_API_KEY"},
+  qwen:{label:"通义千问",protocol:"openai-chat",base_url:"https://dashscope.aliyuncs.com/compatible-mode/v1",models:["qwen-plus"],keyEnv:"DASHSCOPE_API_KEY"},
+  zhipu:{label:"智谱 GLM",protocol:"openai-chat",base_url:"https://open.bigmodel.cn/api/paas/v4",models:["glm-4-flash"],keyEnv:"ZHIPU_API_KEY"},
+  openrouter:{label:"OpenRouter",protocol:"openai-chat",base_url:"https://openrouter.ai/api/v1",models:["openai/gpt-4o-mini"],keyEnv:"OPENROUTER_API_KEY"},
+  groq:{label:"Groq",protocol:"openai-chat",base_url:"https://api.groq.com/openai/v1",models:["llama-3.3-70b-versatile"],keyEnv:"GROQ_API_KEY"},
+  mistral:{label:"Mistral",protocol:"openai-chat",base_url:"https://api.mistral.ai/v1",models:["mistral-small-latest"],keyEnv:"MISTRAL_API_KEY"},
+  "azure-openai":{label:"Azure OpenAI",protocol:"openai-chat",base_url:"",models:[],keyEnv:"AZURE_OPENAI_API_KEY",note:"需填写你的资源端点，形如 https://<resource>.openai.azure.com/openai/deployments/<deployment>"},
+  "amazon-bedrock":{label:"Amazon Bedrock",protocol:"openai-chat",base_url:"",models:[],keyEnv:"AWS_BEARER_TOKEN_BEDROCK",note:"浏览器直连需自备签名代理，填写代理返回 OpenAI 兼容格式的地址。"},
+  ollama:{label:"Ollama 本地",protocol:"openai-chat",base_url:"http://localhost:11434/v1",models:["qwen2.5"],keyEnv:""},
+  lmstudio:{label:"LM Studio 本地",protocol:"openai-chat",base_url:"http://localhost:1234/v1",models:["local-model"],keyEnv:""}
 };
+const PROTO_LABELS={ "openai-chat":"OpenAI Chat Completions", "openai-responses":"OpenAI Responses", anthropic:"Anthropic Messages", gemini:"Gemini API" };
 const DIM_INSTRUCTIONS = {
   service_quality:`你是电商客服质检专家。请基于聊天记录评估客服服务质量，输出：
 1. 总体评分（0-100）与一句话结论
@@ -570,78 +642,352 @@ function normalizeRows(rows){
 /* ---------- AI 分析 ---------- */
 $("aiHead").addEventListener("click",function(){ $("aiPanel").classList.toggle("collapsed"); });
 let editingProvId = null;
-function activeProvider(){ return (aiCfg.providers||[]).find(function(p){return p.id===aiCfg.activeId;})||null; }
+let provTab = "catalog";
+
+function slugify(s){
+  return String(s||"").toLowerCase().replace(/[^a-z0-9-]+/g,"-").replace(/^-+|-+$/g,"").slice(0,40)||"provider";
+}
+function migrateCfg(){
+  const list=aiCfg.providers||[];
+  aiCfg.providers=list.map(function(p){
+    if(p.protocol) return p;
+    return {
+      id: p.id||("prov_"+Date.now()+Math.random().toString(36).slice(2,6)),
+      providerId: slugify(p.name||p.type||"legacy"),
+      name: p.name||p.type||"未命名",
+      protocol: "openai-chat",
+      base_url: p.base_url||"",
+      api_key: p.api_key||"",
+      models: p.model?[p.model]:(p.models||[]),
+      max_tokens: p.max_tokens||3000,
+      builtin: false
+    };
+  });
+}
+function providerModels(p){ return (p&&p.models?p.models:[]).filter(Boolean); }
+function findProvider(id){ return (aiCfg.providers||[]).find(function(p){return p.id===id;})||null; }
+function activeProvider(){ return findProvider(aiCfg.activeId); }
+
 function renderProviders(){
   const list=$("provList"), provs=aiCfg.providers||[];
   if(!provs.length){
-    list.innerHTML='<div class="empty" style="padding:22px 12px"><h3>尚未添加模型供应商</h3><p>点击右上角「＋ 添加供应商」，填写 API 地址、模型 ID 与 Key 即可。已内置常见服务商预设，选择后自动填充地址与模型。</p></div>';
+    list.innerHTML='<div class="empty" style="padding:22px 12px"><h3>尚未添加模型供应商</h3><p>点击右上角「＋ 添加供应商」。可从内置目录直接选 OpenAI / Anthropic / DeepSeek 等，也可接入任意 OpenAI 兼容地址。</p></div>';
+    renderModelPicker();
     return;
   }
   list.innerHTML=provs.map(function(p){
-    const pre=PRESETS[p.type];
-    const typeName=(pre&&pre.label)||p.type||"自定义";
     const active=p.id===aiCfg.activeId;
-    return '<div class="prov-item'+(active?" active":"")+'" data-id="'+esc(p.id)+'">'+
-      '<span class="p-radio"></span><div class="p-info"><div class="p-name">'+esc(p.name)+(active?' <span style="font-size:10px;color:var(--primary)">默认</span>':"")+'</div>'+
-      '<div class="p-meta">'+esc(typeName)+' · '+esc(p.model||"—")+' · '+esc(p.base_url||"—")+'</div></div>'+
-      '<div class="p-ops"><button data-op="edit" data-id="'+esc(p.id)+'">编辑</button><button data-op="del" data-id="'+esc(p.id)+'">删除</button></div></div>';
+    const isCat=!!CATALOG[p.providerId];
+    const meta=(PROTO_LABELS[p.protocol]||p.protocol)+" · "+(providerModels(p).join(" / ")||"未配置模型")+" · "+(p.base_url||"未填地址");
+    return '<div class="prov-item'+(active?" active":"")+'" data-id="'+esc(p.id)+'" title="'+(active?"当前默认供应商":"点击设为默认")+'">'+
+      '<div class="p-info"><div class="p-name">'+esc(p.name)+
+        '<span class="p-tag">'+(isCat?"内置":"自定义")+'</span>'+
+        '<span class="p-dot" title="已启用"></span>'+
+        (active?' <span style="font-size:10px;color:var(--primary)">默认</span>':"")+
+      '</div><div class="p-meta">'+esc(meta)+'</div></div>'+
+      '<div class="p-ops"><button type="button" data-op="edit" data-id="'+esc(p.id)+'">编辑</button><button type="button" data-op="del" data-id="'+esc(p.id)+'">删除</button></div></div>';
   }).join("");
+
   Array.prototype.forEach.call(list.querySelectorAll(".prov-item"),function(el){
     el.addEventListener("click",function(e){
       if(e.target.closest(".p-ops")) return;
-      aiCfg.activeId=el.dataset.id; persistAiCfg(); renderProviders();
+      aiCfg.activeId=el.dataset.id;
+      persistAiCfg(); renderProviders();
     });
   });
   Array.prototype.forEach.call(list.querySelectorAll(".p-ops button"),function(btn){
     btn.addEventListener("click",function(e){
       e.stopPropagation();
       const id=btn.dataset.id;
-      if(btn.dataset.op==="edit") openProvForm(id);
-      else{
-        aiCfg.providers=(aiCfg.providers||[]).filter(function(p){return p.id!==id;});
-        if(aiCfg.activeId===id) aiCfg.activeId=aiCfg.providers.length?aiCfg.providers[0].id:"";
-        persistAiCfg(); renderProviders(); toast("供应商已删除。","ok");
-      }
+      if(btn.dataset.op==="edit"){ openProvForm(id); return; }
+      const target=findProvider(id);
+      if(!confirm("确定删除供应商「"+(target?target.name:"")+"」？")) return;
+      aiCfg.providers=(aiCfg.providers||[]).filter(function(p){return p.id!==id;});
+      if(aiCfg.activeId===id) aiCfg.activeId=aiCfg.providers.length?aiCfg.providers[0].id:"";
+      persistAiCfg(); renderProviders(); toast("供应商已删除。","ok");
+    });
+  });
+  renderModelPicker();
+}
+
+function renderModelPicker(){
+  const sel=$("aiModel"); if(!sel) return;
+  const opts=[];
+  (aiCfg.providers||[]).forEach(function(p){
+    providerModels(p).forEach(function(m){
+      opts.push({v:p.id+"::"+m, label:p.name+" · "+m});
+    });
+  });
+  if(!opts.length){ sel.innerHTML='<option value="">（尚未配置模型）</option>'; return; }
+  const keep=sel.value;
+  sel.innerHTML=opts.map(function(o){return '<option value="'+esc(o.v)+'">'+esc(o.label)+'</option>';}).join("");
+  const same=opts.filter(function(o){return o.v===keep;});
+  if(same.length){ sel.value=keep; return; }
+  const ap=activeProvider();
+  const first=ap?opts.filter(function(o){return o.v.indexOf(ap.id+"::")===0;}):[];
+  sel.value=first.length?first[0].v:opts[0].v;
+}
+
+function setProvTab(t){
+  provTab=t;
+  Array.prototype.forEach.call(document.querySelectorAll(".prov-tabs button"),function(b){
+    b.classList.toggle("active",b.dataset.tab===t);
+  });
+  $("paneCatalog").classList.toggle("hidden",t!=="catalog");
+  $("paneCustom").classList.toggle("hidden",t!=="custom");
+}
+function renderCatalogSelect(){
+  const sel=$("pvCatalog");
+  sel.innerHTML=Object.keys(CATALOG).map(function(k){return '<option value="'+esc(k)+'">'+esc(k)+'</option>';}).join("");
+}
+function applyCatalog(k){
+  const c=CATALOG[k]; if(!c) return;
+  $("pvCatBase").value=c.base_url||"";
+  $("pvCatKey").placeholder=c.keyEnv?("留空使用环境认证 ("+c.keyEnv+")"):"本地服务可留空";
+  renderModelRows((c.models||[]).slice(0,1));
+  hideFetched();
+  refreshCatalogWarn();
+}
+function refreshCatalogWarn(){
+  const c=CATALOG[$("pvCatalog").value]||{}, warn=$("pvCatWarn");
+  const hasKey=!!$("pvCatKey").value.trim();
+  const local=/localhost|127\.0\.0\.1/i.test($("pvCatBase").value||"");
+  if(c.note){ warn.textContent=c.note; warn.classList.remove("hidden"); return; }
+  if(c.keyEnv&&!hasKey&&!local){
+    warn.textContent="页面无法读取系统环境变量 "+c.keyEnv+"，请直接填写 API 密钥。";
+    warn.classList.remove("hidden"); return;
+  }
+  warn.classList.add("hidden");
+}
+function renderModelRows(models){
+  const box=$("pvModels");
+  const list=(models&&models.length)?models:[""];
+  box.innerHTML=list.map(function(m){
+    return '<div class="pv-model-row"><input type="text" value="'+esc(m)+'" placeholder="模型 ID，例如 claude-3-5-sonnet-20241022"><button type="button" data-op="rm">移除</button></div>';
+  }).join("");
+  Array.prototype.forEach.call(box.querySelectorAll('button[data-op="rm"]'),function(b){
+    b.addEventListener("click",function(){
+      if(box.querySelectorAll(".pv-model-row").length<=1){ b.parentNode.querySelector("input").value=""; return; }
+      b.parentNode.remove();
     });
   });
 }
+function collectModelRows(){
+  return Array.prototype.map.call(document.querySelectorAll("#pvModels .pv-model-row input"),function(x){return x.value.trim();}).filter(Boolean);
+}
+
 function openProvForm(id){
   editingProvId=id||null;
-  const p=id?(aiCfg.providers||[]).find(function(x){return x.id===id;}):null;
+  const p=id?findProvider(id):null;
   $("provFormTitle").textContent=p?"编辑供应商":"添加模型供应商";
-  $("pvName").value=p?p.name:"";
-  $("pvType").value=p?p.type:"deepseek";
-  $("pvBase").value=p?p.base_url:"";
-  $("pvModel").value=p?p.model:"";
-  $("pvKey").value=""; $("pvKey").placeholder=p&&p.api_key?"已配置（留空保持不变）":"本地模型可留空";
-  $("pvMaxTokens").value=p?(p.max_tokens||3000):3000;
-  applyPvPreset($("pvType").value,!p);
+  $("provSaveBtn").textContent=p?"保存":"创建提供商";
+
+  $("pvCatKey").value=""; $("pvCatMax").value=p?(p.max_tokens||3000):3000;
+  $("pvId").value=""; $("pvName").value=""; $("pvBase").value=""; $("pvProtocol").value="openai-chat";
+  $("pvKey").value=""; $("pvKey").placeholder="本地服务可留空"; $("pvMaxTokens").value=3000;
+  renderModelRows([""]);
+  renderCatalogSelect();
+  hideFetched();
+
+  if(!p){
+    setProvTab("catalog"); $("pvCatalog").value="openai"; applyCatalog("openai");
+  } else if(CATALOG[p.providerId]){
+    setProvTab("catalog");
+    $("pvCatalog").value=p.providerId;
+    const c=CATALOG[p.providerId];
+    $("pvCatBase").value=p.base_url||"";
+    $("pvCatMax").value=p.max_tokens||3000;
+    $("pvCatKey").placeholder=p.api_key?"已配置（留空保持不变）":(c.keyEnv?("留空使用环境认证 ("+c.keyEnv+")"):"本地服务可留空");
+    renderModelRows(providerModels(p));
+    refreshCatalogWarn();
+  } else {
+    setProvTab("custom");
+    $("pvId").value=p.providerId||"";
+    $("pvName").value=p.name||"";
+    $("pvBase").value=p.base_url||"";
+    $("pvProtocol").value=p.protocol||"openai-chat";
+    $("pvMaxTokens").value=p.max_tokens||3000;
+    renderModelRows(providerModels(p));
+    if(p.api_key) $("pvKey").placeholder="已配置（留空保持不变）";
+  }
   $("provForm").classList.remove("hidden");
+  try{ $("provForm").scrollIntoView({behavior:"smooth",block:"nearest"}); }catch(e){}
 }
 function closeProvForm(){ $("provForm").classList.add("hidden"); editingProvId=null; }
-function applyPvPreset(k,overwrite){
-  const p=PRESETS[k]; if(!p)return;
-  if(overwrite||!$("pvBase").value) $("pvBase").value=p.base_url;
-  if(overwrite||!$("pvModel").value) $("pvModel").value=p.model;
-}
-function saveProvider(){
-  const name=$("pvName").value.trim()||$("pvType").value;
-  const type=$("pvType").value, base=$("pvBase").value.trim(), model=$("pvModel").value.trim();
-  if(!base){ toast("请填写 API 地址（base_url）。","err"); return; }
-  if(!model){ toast("请填写模型 ID。","err"); return; }
-  const old=editingProvId?(aiCfg.providers||[]).find(function(x){return x.id===editingProvId;}):null;
-  const p={id:old?old.id:("prov_"+Date.now()),name:name,type:type,base_url:base,model:model,
-    api_key:$("pvKey").value.trim()||(old&&old.api_key)||"",max_tokens:Math.max(100,Number($("pvMaxTokens").value)||3000)};
+
+function upsertProvider(p, old){
   if(!aiCfg.providers) aiCfg.providers=[];
-  if(old){ aiCfg.providers=aiCfg.providers.map(function(x){return x.id===p.id?p:x;}); }
+  if(old) aiCfg.providers=aiCfg.providers.map(function(x){return x.id===p.id?p:x;});
   else aiCfg.providers.push(p);
   if(!aiCfg.activeId) aiCfg.activeId=p.id;
+}
+function saveProvider(){
+  const old=editingProvId?findProvider(editingProvId):null;
+
+  if(provTab==="catalog"){
+    const key=$("pvCatalog").value, c=CATALOG[key]||{};
+    const base=$("pvCatBase").value.trim()||c.base_url||"";
+    const models=collectModelRows();
+    if(!base){ toast("请填写 API 地址。","err"); return; }
+    if(!models.length){ toast("请先「获取可用模型」或手动填写至少一个模型 ID。","err"); return; }
+    const apiKey=$("pvCatKey").value.trim()||(old&&old.api_key)||"";
+    if(c.keyEnv&&!apiKey&&!/localhost|127\.0\.0\.1/i.test(base)){
+      toast("请填写 "+c.label+" 的 API 密钥。","err"); return;
+    }
+    const p={
+      id: old?old.id:("prov_"+Date.now()),
+      providerId: key,
+      name: (old&&old.name)||c.label,
+      protocol: c.protocol||"openai-chat",
+      base_url: base,
+      api_key: apiKey,
+      models: models,
+      max_tokens: Math.max(100,Number($("pvCatMax").value)||3000),
+      builtin: true
+    };
+    upsertProvider(p,old);
+  } else {
+    const pid=$("pvId").value.trim().toLowerCase();
+    if(!/^[a-z][a-z0-9-]*$/.test(pid)){
+      toast("Provider ID 必须以小写字母开头，只能含小写字母、数字和连字符。","err"); return;
+    }
+    const dup=(aiCfg.providers||[]).some(function(x){return x.providerId===pid&&x.id!==editingProvId;});
+    if(dup){ toast("Provider ID「"+pid+"」已被使用。","err"); return; }
+    const rawBase=$("pvBase").value.trim();
+    if(!rawBase){ toast("请填写 API 地址。","err"); return; }
+    const models=collectModelRows();
+    if(!models.length){ toast("请至少添加一个模型 ID。","err"); return; }
+    const p={
+      id: old?old.id:("prov_"+Date.now()),
+      providerId: pid,
+      name: $("pvName").value.trim()||pid,
+      protocol: $("pvProtocol").value,
+      base_url: normalizeBase(rawBase),
+      api_key: $("pvKey").value.trim()||(old&&old.api_key)||"",
+      models: models,
+      max_tokens: Math.max(100,Number($("pvMaxTokens").value)||3000),
+      builtin: false
+    };
+    upsertProvider(p,old);
+  }
   persistAiCfg(); closeProvForm(); renderProviders(); toast("供应商已保存。","ok");
 }
+
+/* ---------- 获取可用模型 ---------- */
+function errorMessage(data){
+  const raw=(data&&data.error&&(data.error.message||data.error))||(data&&data.message)||JSON.stringify(data);
+  return typeof raw==="string"?raw:JSON.stringify(raw);
+}
+async function fetchModelList(prov){
+  const base=normalizeBase(prov.base_url);
+  let url=base+"/models", headers={};
+  if(prov.protocol==="gemini"){
+    url=base+"/models?key="+encodeURIComponent(prov.api_key||"");
+  } else if(prov.protocol==="anthropic"){
+    url=base+"/models?limit=1000";
+    headers={"x-api-key":prov.api_key||"","anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"};
+  } else if(prov.api_key){
+    headers.Authorization="Bearer "+prov.api_key;
+  }
+  let resp,text;
+  try{
+    resp=await fetch(url,{method:"GET",headers:headers});
+    text=await resp.text();
+  }catch(e){
+    throw new Error("请求失败："+e.message+"。多为跨域(CORS)拦截，或该地址不支持 /models，可手动填写模型 ID。");
+  }
+  let data=null;
+  try{ data=JSON.parse(text); }catch(e){ throw new Error("返回非 JSON（HTTP "+resp.status+"）："+text.slice(0,200)); }
+  if(!resp.ok) throw new Error("接口错误（HTTP "+resp.status+"）："+errorMessage(data));
+  let items=[];
+  if(Array.isArray(data.data)) items=data.data;
+  else if(Array.isArray(data.models)) items=data.models;
+  else if(Array.isArray(data)) items=data;
+  const seen=new Set(), out=[];
+  items.forEach(function(it){
+    if(!it) return;
+    let id=typeof it==="string"?it:(it.id||it.model||it.name||"");
+    id=String(id).replace(/^models\//,"");
+    if(!id||seen.has(id)) return;
+    seen.add(id);
+    out.push({id:id, label:(it.display_name||it.displayName||"")});
+  });
+  return out;
+}
+function hideFetched(){
+  $("pvFetchBox").classList.add("hidden");
+  $("pvFetchList").innerHTML="";
+  $("pvFetchInfo").textContent="已获取 0 个模型";
+}
+function showFetched(models){
+  const box=$("pvFetchBox"), list=$("pvFetchList");
+  if(!models.length){ hideFetched(); return; }
+  const cur=new Set(collectModelRows());
+  list.innerHTML=models.map(function(m){
+    const checked=cur.has(m.id)?" checked":"";
+    return '<label><input type="checkbox" data-id="'+esc(m.id)+'"'+checked+'><span class="m-id">'+esc(m.id)+'</span>'+(m.label?'<span class="m-name">'+esc(String(m.label).slice(0,40))+'</span>':"")+'</label>';
+  }).join("");
+  box.classList.remove("hidden");
+  updateFetchInfo();
+}
+function updateFetchInfo(){
+  const total=$("pvFetchList").querySelectorAll("input").length;
+  const picked=$("pvFetchList").querySelectorAll("input:checked").length;
+  $("pvFetchInfo").textContent="已获取 "+total+" 个 · 已选 "+picked+" 个";
+}
+async function doFetchModels(){
+  const btn=$("pvFetchModels");
+  let prov;
+  if(provTab==="catalog"){
+    const k=$("pvCatalog").value, c=CATALOG[k]||{};
+    prov={protocol:c.protocol||"openai-chat", base_url:$("pvCatBase").value.trim()||c.base_url||"", api_key:$("pvCatKey").value.trim()};
+  } else {
+    prov={protocol:$("pvProtocol").value, base_url:$("pvBase").value.trim(), api_key:$("pvKey").value.trim()};
+  }
+  if(!prov.base_url){ toast("请先填写 API 地址。","err"); return; }
+  if(!prov.api_key&&!/localhost|127\.0\.0\.1/i.test(prov.base_url)){ toast("请先填写 API 密钥，再获取模型列表。","err"); return; }
+  const label=btn.textContent;
+  btn.disabled=true; btn.textContent="获取中…";
+  try{
+    const models=await fetchModelList(prov);
+    if(!models.length){ toast("接口返回 0 个模型，可手动填写模型 ID。","err"); return; }
+    showFetched(models);
+    toast("已获取 "+models.length+" 个模型，勾选后点「应用到模型列表」。","ok");
+  }catch(e){
+    toast("获取失败："+e.message,"err");
+  }finally{
+    btn.disabled=false; btn.textContent=label;
+  }
+}
+$("pvFetchModels").addEventListener("click",doFetchModels);
+$("pvFetchList").addEventListener("change",updateFetchInfo);
+$("pvFetchAll").addEventListener("click",function(){
+  Array.prototype.forEach.call($("pvFetchList").querySelectorAll("input"),function(x){ x.checked=true; });
+  updateFetchInfo();
+});
+$("pvFetchNone").addEventListener("click",function(){
+  Array.prototype.forEach.call($("pvFetchList").querySelectorAll("input"),function(x){ x.checked=false; });
+  updateFetchInfo();
+});
+$("pvFetchClose").addEventListener("click",hideFetched);
+$("pvFetchApply").addEventListener("click",function(){
+  const picked=Array.prototype.map.call($("pvFetchList").querySelectorAll("input:checked"),function(x){ return x.dataset.id; });
+  if(!picked.length){ toast("请先勾选至少一个模型。","err"); return; }
+  renderModelRows(picked);
+  hideFetched();
+  toast("已应用 "+picked.length+" 个模型到模型列表。","ok");
+});
+
 $("provAddBtn").addEventListener("click",function(){ openProvForm(null); });
 $("provSaveBtn").addEventListener("click",saveProvider);
 $("provCancelBtn").addEventListener("click",closeProvForm);
-$("pvType").addEventListener("change",function(){ applyPvPreset(this.value,true); });
+$("pvAddModel").addEventListener("click",function(){ $("pvModels").insertAdjacentHTML("beforeend",'<div class="pv-model-row"><input type="text" placeholder="模型 ID"><button type="button" data-op="rm">移除</button></div>'); renderModelRows(collectModelRows()); });
+$("pvCatalog").addEventListener("change",function(){ applyCatalog(this.value); });
+$("pvCatKey").addEventListener("input",refreshCatalogWarn);
+$("pvCatBase").addEventListener("input",refreshCatalogWarn);
+Array.prototype.forEach.call(document.querySelectorAll(".prov-tabs button"),function(b){
+  b.addEventListener("click",function(){ setProvTab(b.dataset.tab); });
+});
 function toggleCustomRule(){
   const c=Array.prototype.find.call(document.querySelectorAll(".dim input"),function(x){return x.value==="custom"&&x.checked;});
   $("customRuleWrap").classList.toggle("hidden",!c);
@@ -652,7 +998,8 @@ function fillAiForm(){
   $("aiCustomRule").value=aiCfg.custom_rule||"";
   Array.prototype.forEach.call(document.querySelectorAll(".dim input"),function(c){ c.checked=(aiCfg.dimensions||["service_quality"]).indexOf(c.value)!==-1; });
   if(!aiCfg.providers) aiCfg.providers=[];
-  renderProviders(); toggleCustomRule();
+  migrateCfg();
+  renderProviders(); renderModelPicker(); toggleCustomRule();
 }
 function collectAiCfg(){
   aiCfg.max_rows=Math.max(1,Math.min(5000,Number($("aiMaxRows").value)||500));
@@ -686,46 +1033,124 @@ function buildMessages(dim,rows,cfg){
   if(dim==="custom"){ instruction=cfg.custom_rule||""; if(!instruction) throw new Error("自定义规则为空，请先在下方填写自定义分析规则"); }
   return [{role:"system",content:instruction+"\n\n请输出结构清晰、可直接阅读的 Markdown 报告。"},{role:"user",content:buildUserPrompt(rows,buildFilterDesc())}];
 }
-function normalizeBase(u){ let x=String(u||"").trim().replace(/\/+$/,""); if(!x)throw new Error("API 地址为空"); if(/\/chat\/completions$/.test(x))x=x.replace(/\/chat\/completions$/,""); return x; }
-async function callAI(messages,cfg){
-  const p=activeProvider();
-  if(!p) throw new Error("请先添加并选择一个模型供应商");
-  const url=normalizeBase(p.base_url)+"/chat/completions";
-  const headers={"Content-Type":"application/json"};
-  if(p.api_key) headers.Authorization="Bearer "+p.api_key;
-  const body={model:p.model||"gpt-4o-mini",messages:messages,temperature:0.3,max_tokens:p.max_tokens||3000,stream:false};
+function normalizeBase(u){
+  let x=String(u||"").trim().replace(/\/+$/,"");
+  if(!x) throw new Error("API 地址为空");
+  return x.replace(/\/chat\/completions$/,"").replace(/\/responses$/,"").replace(/\/messages$/,"");
+}
+function splitMessages(messages){
+  const sys=messages.filter(function(m){return m.role==="system";}).map(function(m){return String(m.content||"");}).join("\n\n");
+  const rest=messages.filter(function(m){return m.role!=="system";}).map(function(m){return {role:m.role,content:String(m.content||"")};});
+  return {system:sys, rest:rest.length?rest:[{role:"user",content:""}]};
+}
+async function postJSON(url,headers,body){
   let resp,text;
   try{
     resp=await fetch(url,{method:"POST",headers:headers,body:JSON.stringify(body)});
     text=await resp.text();
   }catch(e){
-    throw new Error("请求失败："+e.message+"。若为 CORS 跨域错误，请改用支持浏览器直连的服务商，或使用本地模型（Ollama / LM Studio）。");
+    throw new Error("请求失败："+e.message+"。多为跨域(CORS)被拦截：可改用支持浏览器直连的服务商（OpenAI / Gemini / DeepSeek 等），或本地服务（Ollama / LM Studio）。");
   }
-  let data; try{data=JSON.parse(text);}catch(e){throw new Error("返回非 JSON 内容（HTTP "+resp.status+"）："+text.slice(0,300));}
-  if(!resp.ok){ const m=data.error&&data.error.message||data.message||JSON.stringify(data).slice(0,300); throw new Error("AI 接口错误（HTTP "+resp.status+"）："+m); }
-  const content=data.choices&&data.choices[0]&&data.choices[0].message&&data.choices[0].message.content;
-  if(!content) throw new Error("AI 返回内容为空"+(data.error?"："+data.error:""));
-  return {content:String(content),model:data.model||p.model||"",usage:data.usage||null};
+  let data=null;
+  try{ data=JSON.parse(text); }catch(e){ throw new Error("返回非 JSON 内容（HTTP "+resp.status+"）："+text.slice(0,300)); }
+  if(!resp.ok){
+    const raw=(data&&data.error&&(data.error.message||data.error))||(data&&data.message)||JSON.stringify(data).slice(0,300);
+    throw new Error("接口错误（HTTP "+resp.status+"）："+(typeof raw==="string"?raw:JSON.stringify(raw)));
+  }
+  return data;
+}
+async function callOpenAIChat(p,model,messages){
+  const headers={"Content-Type":"application/json"};
+  if(p.api_key) headers.Authorization="Bearer "+p.api_key;
+  const data=await postJSON(normalizeBase(p.base_url)+"/chat/completions",headers,{
+    model:model, messages:messages, temperature:0.3, max_tokens:p.max_tokens||3000, stream:false
+  });
+  const ch=data.choices&&data.choices[0];
+  let content=ch&&ch.message&&ch.message.content;
+  if(Array.isArray(content)) content=content.map(function(x){return x.text||"";}).join("");
+  if(!content) throw new Error("模型返回内容为空");
+  return {content:String(content), model:data.model||model, usage:data.usage||null};
+}
+async function callOpenAIResponses(p,model,messages){
+  const parts=splitMessages(messages);
+  const headers={"Content-Type":"application/json"};
+  if(p.api_key) headers.Authorization="Bearer "+p.api_key;
+  const body={ model:model, input:parts.rest, max_output_tokens:p.max_tokens||3000 };
+  if(parts.system) body.instructions=parts.system;
+  const data=await postJSON(normalizeBase(p.base_url)+"/responses",headers,body);
+  let content=data.output_text;
+  if(!content&&Array.isArray(data.output)){
+    content=data.output.map(function(item){
+      if(!item||!Array.isArray(item.content)) return "";
+      return item.content.map(function(c){return c.text||c.output_text||"";}).join("");
+    }).join("\n").trim();
+  }
+  if(!content) throw new Error("模型返回内容为空");
+  return {content:String(content), model:data.model||model, usage:data.usage||null};
+}
+async function callAnthropic(p,model,messages){
+  const parts=splitMessages(messages);
+  const headers={
+    "Content-Type":"application/json",
+    "x-api-key":p.api_key||"",
+    "anthropic-version":"2023-06-01",
+    "anthropic-dangerous-direct-browser-access":"true"
+  };
+  const body={ model:model, max_tokens:p.max_tokens||3000, temperature:0.3, messages:parts.rest };
+  if(parts.system) body.system=parts.system;
+  const data=await postJSON(normalizeBase(p.base_url)+"/messages",headers,body);
+  const content=(data.content||[]).map(function(c){return c.type==="text"?c.text:"";}).join("").trim();
+  if(!content) throw new Error("模型返回内容为空");
+  return {content:content, model:data.model||model, usage:data.usage||null};
+}
+async function callGemini(p,model,messages){
+  const parts=splitMessages(messages);
+  const url=normalizeBase(p.base_url)+"/models/"+encodeURIComponent(model)+":generateContent?key="+encodeURIComponent(p.api_key||"");
+  const body={
+    contents:parts.rest.map(function(m){return {role:m.role==="assistant"?"model":"user",parts:[{text:m.content}]};}),
+    generationConfig:{temperature:0.3,maxOutputTokens:p.max_tokens||3000}
+  };
+  if(parts.system) body.systemInstruction={parts:[{text:parts.system}]};
+  const data=await postJSON(url,{"Content-Type":"application/json"},body);
+  const cand=(data.candidates||[])[0];
+  const content=cand&&cand.content&&Array.isArray(cand.content.parts)
+    ? cand.content.parts.map(function(x){return x.text||"";}).join("").trim() : "";
+  if(!content) throw new Error("模型返回内容为空"+(cand&&cand.finishReason?"（finishReason="+cand.finishReason+"）":""));
+  return {content:content, model:model, usage:data.usageMetadata||null};
+}
+async function callAI(messages,prov,model){
+  if(!prov) throw new Error("请先添加并选择一个模型供应商");
+  if(!model) throw new Error("该供应商未配置模型 ID");
+  if(!prov.base_url) throw new Error("供应商「"+prov.name+"」未填写 API 地址");
+  switch(prov.protocol){
+    case "anthropic": return callAnthropic(prov,model,messages);
+    case "gemini": return callGemini(prov,model,messages);
+    case "openai-responses": return callOpenAIResponses(prov,model,messages);
+    default: return callOpenAIChat(prov,model,messages);
+  }
 }
 $("aiRunBtn").addEventListener("click",async function(){
   const cfg=collectAiCfg();
   const rows=getFiltered();
   if(!rows.length){ toast("当前筛选没有聊天记录，无法分析。","err"); return; }
   if(!cfg.dimensions.length){ toast("请至少选择一个分析维度。","err"); return; }
-  const prov=activeProvider();
-  if(!prov){ toast("请先在上方添加并选择一个模型供应商。","err"); return; }
-  if(!/localhost|127\.0\.0\.1/i.test(prov.base_url||"")&&!prov.api_key){
-    toast("当前供应商未配置 API Key（本地模型可留空）。","err"); return;
-  }
+  const sel=$("aiModel").value||"";
+  if(!sel){ toast("请先添加供应商并配置模型。","err"); return; }
+  const sep=sel.indexOf("::");
+  const prov=findProvider(sel.slice(0,sep));
+  const model=sel.slice(sep+2);
+  if(!prov||!model){ toast("所选模型不可用，请重新选择。","err"); return; }
+  const isLocal=/localhost|127\.0\.0\.1/i.test(prov.base_url||"");
+  if(!prov.api_key&&!isLocal){ toast("当前供应商未配置 API 密钥（本地服务可留空）。","err"); return; }
   const use=rows.slice(0,cfg.max_rows);
   const box=$("aiResult");
-  box.innerHTML='<div class="ph">分析中，共 '+use.length+' 条记录，请稍候…</div>';
+  box.innerHTML='<div class="ph">分析中，共 '+use.length+' 条记录，模型 '+esc(model)+'，请稍候…</div>';
   $("aiRunBtn").disabled=true; $("aiRunBtn").textContent="分析中…";
   const parts=[];
   try{
     for(const dim of cfg.dimensions){
       const messages=buildMessages(dim,use,cfg);
-      const res=await callAI(messages,cfg);
+      const res=await callAI(messages,prov,model);
       parts.push({dim:dim,model:res.model,usage:res.usage,content:res.content});
     }
     lastAnalysis={parts:parts,count:use.length,filter:buildFilterDesc()};
