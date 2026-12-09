@@ -63,6 +63,20 @@ header.top h1 .dot{color:var(--primary)}
 .dim{display:flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:8px;padding:7px 11px;cursor:pointer;font-size:13px}
 .dim:hover{border-color:var(--primary)}
 .dim input{width:auto!important;margin:0;padding:0!important}
+.prov-list{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.prov-item{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:#fff;cursor:pointer;transition:.12s}
+.prov-item:hover{border-color:var(--primary)}
+.prov-item.active{border-color:var(--primary);background:var(--primary-soft)}
+.prov-item .p-radio{width:16px;height:16px;border-radius:50%;border:2px solid var(--border);flex:0 0 16px}
+.prov-item.active .p-radio{border-color:var(--primary);background:var(--primary);box-shadow:inset 0 0 0 3px #fff}
+.prov-item .p-info{flex:1;min-width:0}
+.prov-item .p-name{font-weight:700;font-size:13px}
+.prov-item .p-meta{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prov-item .p-ops{display:flex;gap:6px}
+.prov-item .p-ops button{border:1px solid var(--border);background:#fff;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;color:var(--muted)}
+.prov-item .p-ops button:hover{border-color:var(--primary);color:var(--primary)}
+.prov-form{margin-top:12px;padding:14px;border:1px dashed var(--border);border-radius:10px;background:#fbfcfe}
+.prov-form-title{font-weight:700;font-size:13px;margin-bottom:10px}
 .ai-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .ai-actions .note{font-size:12px;color:var(--muted);margin-left:auto}
 .ai-result{margin-top:16px;border:1px solid var(--border);border-radius:12px;background:#fbfcfe;min-height:60px;padding:16px}
@@ -96,6 +110,14 @@ header.top h1 .dot{color:var(--primary)}
 .c-item .c-acc{color:var(--muted);font-size:12px;margin-top:2px}
 .c-item .c-meta{display:flex;gap:12px;color:var(--muted);font-size:11px;margin-top:6px;flex-wrap:wrap}
 .c-item .c-meta b{color:var(--text)}
+.c-item .s-tag{display:inline-block;font-size:10px;border-radius:4px;padding:1px 6px;margin-left:6px;vertical-align:middle}
+.c-item .s-tag.broadcast{background:#fef3c7;color:#92400e}
+.c-item .s-tag.real{background:#dcfce7;color:#166534}
+.sess-summary{color:var(--muted);font-size:11px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.sess-sep{display:flex;align-items:center;gap:10px;margin:18px 0 6px;color:var(--muted);font-size:11px}
+.sess-sep::before,.sess-sep::after{content:"";flex:1;height:1px;background:var(--border)}
+.sess-sep .lbl{background:var(--primary-soft);color:var(--primary);border-radius:999px;padding:3px 10px;font-weight:600;white-space:nowrap}
+.sess-sep .lbl.broadcast{background:#fef3c7;color:#92400e}
 .timeline{padding:6px 18px 18px;max-height:72vh;overflow:auto}
 .tl-toolbar{display:flex;justify-content:space-between;align-items:center;padding:12px 2px 6px;position:sticky;top:0;background:var(--card);z-index:2}
 .tl-toolbar .summary{font-size:12px;color:var(--muted)}
@@ -159,6 +181,8 @@ header.top h1 .dot{color:var(--primary)}
       <div class="field"><label for="fSender">发送方</label><input type="text" id="fSender" list="senderList" placeholder="输入或选择发送方"><datalist id="senderList"></datalist></div>
       <div class="field wide"><label for="fKeyword">消息关键词</label><input type="text" id="fKeyword" placeholder="搜索消息内容中的关键词"></div>
       <div class="field"><label for="fType">消息类型</label><select id="fType"><option value="">全部类型</option></select></div>
+      <div class="field small"><label for="fKind">会话类型</label><select id="fKind"><option value="">全部</option><option value="real">真实咨询</option><option value="broadcast">营销广播</option></select></div>
+      <div class="field small"><label for="fGap">会话间隔（分钟）</label><input type="number" id="fGap" min="1" max="10080" value="30"></div>
       <div class="actions"><button class="btn" id="clearBtn">重置筛选</button></div>
     </div>
     <div class="quick" id="quick">
@@ -180,27 +204,38 @@ header.top h1 .dot{color:var(--primary)}
       <span class="caret">▼</span>
     </div>
     <div class="ai-body">
-      <div class="ai-grid">
-        <div class="field small"><label for="aiMode">接入方式</label>
-          <select id="aiMode">
-            <option value="preset">预置厂商</option>
-            <option value="custom">自定义 OpenAI 兼容</option>
-          </select>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px">
+        <strong style="font-size:13px">模型供应商</strong>
+        <button class="btn" id="provAddBtn">＋ 添加供应商</button>
+      </div>
+      <div class="prov-list" id="provList"></div>
+      <div class="prov-form hidden" id="provForm">
+        <div class="prov-form-title" id="provFormTitle">添加模型供应商</div>
+        <div class="ai-grid" style="padding-top:0">
+          <div class="field"><label for="pvName">名称</label><input type="text" id="pvName" placeholder="例如：DeepSeek 主力"></div>
+          <div class="field small"><label for="pvType">供应商类型</label>
+            <select id="pvType">
+              <option value="deepseek">DeepSeek</option>
+              <option value="openai">OpenAI</option>
+              <option value="qwen">通义千问</option>
+              <option value="moonshot">Moonshot/Kimi</option>
+              <option value="zhipu">智谱 GLM</option>
+              <option value="ollama">Ollama 本地</option>
+              <option value="lmstudio">LM Studio 本地</option>
+              <option value="custom">自定义（OpenAI 兼容）</option>
+            </select>
+          </div>
+          <div class="field wide"><label for="pvBase">API 地址（base_url）</label><input type="text" id="pvBase" placeholder="https://api.deepseek.com/v1"></div>
+          <div class="field"><label for="pvModel">模型 ID</label><input type="text" id="pvModel" placeholder="deepseek-chat"></div>
+          <div class="field"><label for="pvKey">API Key</label><input type="password" id="pvKey" autocomplete="off" placeholder="本地模型可留空"></div>
+          <div class="field small"><label for="pvMaxTokens">最大输出 tokens</label><input type="number" id="pvMaxTokens" min="100" max="128000" value="3000"></div>
         </div>
-        <div class="field small" id="presetWrap"><label for="aiPreset">服务商</label>
-          <select id="aiPreset">
-            <option value="deepseek">DeepSeek</option>
-            <option value="openai">OpenAI</option>
-            <option value="qwen">通义千问</option>
-            <option value="moonshot">Moonshot/Kimi</option>
-            <option value="zhipu">智谱 GLM</option>
-            <option value="ollama">Ollama 本地</option>
-            <option value="lmstudio">LM Studio 本地</option>
-          </select>
+        <div class="ai-actions">
+          <button class="btn primary" id="provSaveBtn">保存供应商</button>
+          <button class="btn" id="provCancelBtn">取消</button>
         </div>
-        <div class="field wide"><label for="aiBase">API 地址（base_url）</label><input type="text" id="aiBase" placeholder="https://api.deepseek.com/v1"></div>
-        <div class="field"><label for="aiModel">模型</label><input type="text" id="aiModel" placeholder="deepseek-chat"></div>
-        <div class="field"><label for="aiKey">API Key</label><input type="password" id="aiKey" autocomplete="off" placeholder="未配置"></div>
+      </div>
+      <div class="ai-grid" style="margin-top:14px">
         <div class="field small"><label for="aiMaxRows">分析条数上限</label><input type="number" id="aiMaxRows" min="1" max="5000" value="500"></div>
       </div>
       <div class="dim-row" id="dims">
@@ -211,7 +246,6 @@ header.top h1 .dot{color:var(--primary)}
       </div>
       <div class="field hidden" id="customRuleWrap" style="margin-top:14px"><label for="aiCustomRule">自定义分析规则</label><textarea id="aiCustomRule" rows="3" placeholder="例如：统计每句话的响应时间，找出超过 5 分钟未回复的对话并给出改进建议"></textarea></div>
       <div class="ai-actions">
-        <button class="btn" id="aiSaveBtn">保存配置</button>
         <button class="btn primary" id="aiRunBtn">开始分析</button>
         <span class="note" id="aiScopeNote">当前筛选 0 条 · 最多发送 500 条</span>
       </div>
@@ -220,7 +254,7 @@ header.top h1 .dot{color:var(--primary)}
   </section>
 
   <section class="main">
-    <div class="panel"><div class="panel-head"><h2>消费者列表</h2><span class="count" id="consumerCount"></span></div><div class="consumer-list" id="consumerList"></div></div>
+    <div class="panel"><div class="panel-head"><h2>会话列表</h2><span class="count" id="consumerCount"></span></div><div class="consumer-list" id="consumerList"></div></div>
     <div class="panel"><div class="panel-head"><h2>聊天时间线</h2><span class="count" id="tlCount"></span></div><div class="timeline" id="timeline"></div></div>
   </section>
 </div>
@@ -229,15 +263,16 @@ header.top h1 .dot{color:var(--primary)}
 <script>
 "use strict";
 const LS_RECORDS = "chat_dashboard_records_v2";
-const LS_AI = "chat_dashboard_ai_cfg_v2";
+const LS_AI = "chat_dashboard_ai_cfg_v3";
 const PRESETS = {
-  openai:{base_url:"https://api.openai.com/v1",model:"gpt-4o-mini"},
-  deepseek:{base_url:"https://api.deepseek.com/v1",model:"deepseek-chat"},
-  qwen:{base_url:"https://dashscope.aliyuncs.com/compatible-mode/v1",model:"qwen-plus"},
-  moonshot:{base_url:"https://api.moonshot.cn/v1",model:"moonshot-v1-8k"},
-  zhipu:{base_url:"https://open.bigmodel.cn/api/paas/v4",model:"glm-4-flash"},
-  ollama:{base_url:"http://localhost:11434/v1",model:"qwen2.5"},
-  lmstudio:{base_url:"http://localhost:1234/v1",model:"local-model"}
+  openai:{label:"OpenAI",base_url:"https://api.openai.com/v1",model:"gpt-4o-mini"},
+  deepseek:{label:"DeepSeek",base_url:"https://api.deepseek.com/v1",model:"deepseek-chat"},
+  qwen:{label:"通义千问",base_url:"https://dashscope.aliyuncs.com/compatible-mode/v1",model:"qwen-plus"},
+  moonshot:{label:"Moonshot/Kimi",base_url:"https://api.moonshot.cn/v1",model:"moonshot-v1-8k"},
+  zhipu:{label:"智谱 GLM",base_url:"https://open.bigmodel.cn/api/paas/v4",model:"glm-4-flash"},
+  ollama:{label:"Ollama 本地",base_url:"http://localhost:11434/v1",model:"qwen2.5"},
+  lmstudio:{label:"LM Studio 本地",base_url:"http://localhost:1234/v1",model:"local-model"},
+  custom:{label:"自定义（OpenAI 兼容）",base_url:"",model:""}
 };
 const DIM_INSTRUCTIONS = {
   service_quality:`你是电商客服质检专家。请基于聊天记录评估客服服务质量，输出：
@@ -267,7 +302,7 @@ let DATA = loadRecords();
 let aiCfg = loadAiCfg();
 let lastAnalysis = null;
 let lastCleared = null;
-const state = { consumerId:"", from:"", to:"", sender:"", keyword:"", type:"", limit:200 };
+const state = { consumerId:"", from:"", to:"", sender:"", keyword:"", type:"", kind:"", gap:30, sessionId:"", limit:200 };
 
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
@@ -294,6 +329,38 @@ function buildConsumers(){
   });
   return Array.from(map.values()).sort(function(a,b){ return String(b.max).localeCompare(String(a.max)); });
 }
+function parseTime(s){ const t=Date.parse(String(s||"").replace(/-/g,"/")); return isNaN(t)?null:t; }
+function isBroadcast(r){ return /^hy-/i.test(r.sender||"") && r.type==="消息卡片"; }
+// 按消费者分组、组内按时间升序，相邻间隔超过 gap 分钟则切一个新会话
+function buildSessions(rows){
+  const gapMin=Math.max(1,Number(state.gap)||30), gapMs=gapMin*60000;
+  const byCid=new Map();
+  rows.forEach(function(r){ if(!r.consumerId) return; if(!byCid.has(r.consumerId))byCid.set(r.consumerId,[]); byCid.get(r.consumerId).push(r); });
+  const out=[];
+  byCid.forEach(function(msgs,cid){
+    // 用原始序号做稳定排序的兜底，避免同一秒消息顺序被打乱
+    msgs.forEach(function(r,i){ r.__i=i; });
+    msgs.sort(function(a,b){ const ta=parseTime(a.time)||0,tb=parseTime(b.time)||0; return ta!==tb?ta-tb:(a.__i-b.__i); });
+    let cur=null, lastT=null;
+    msgs.forEach(function(r){
+      const t=parseTime(r.time);
+      if(!cur||t==null||lastT==null||(t-lastT)>gapMs){
+        cur={id:cid+"#"+out.length,consumerId:cid,account:r.account||"",msgs:[],start:r.time,end:r.time,broadcast:false};
+        out.push(cur);
+      }
+      cur.msgs.push(r); cur.end=r.time;
+      if(t!=null) lastT=t;
+      if(isBroadcast(r)) cur.broadcast=true;
+    });
+  });
+  out.sort(function(a,b){ return String(b.start).localeCompare(String(a.start)); });
+  out.forEach(function(s,i){ s.id=s.consumerId+"#"+i; });
+  return out;
+}
+function sessionSummary(s){
+  const t=s.msgs.find(function(r){ return r.type==="文本"&&(r.content||"").trim(); });
+  return t?(t.content||"").trim().replace(/\s+/g," ").slice(0,40):"[无文本]";
+}
 function renderStats(){
   const times=DATA.map(function(r){return r.time;}).filter(Boolean).sort();
   const senders=new Set(), types=new Set();
@@ -302,6 +369,7 @@ function renderStats(){
   const max=times.length?times[times.length-1].slice(0,10):"—";
   const cards=[
     {label:"消费者数量",value:buildConsumers().length,sub:"唯一消费者 ID"},
+    {label:"会话数量",value:buildSessions(DATA).length.toLocaleString(),sub:"间隔 > "+state.gap+" 分钟切分"},
     {label:"消息总数",value:DATA.length.toLocaleString(),sub:"本地已保存记录"},
     {label:"时间范围",value:min+" ~ "+max,small:true,sub:"最早 ~ 最新记录"},
     {label:"发送方数量",value:senders.size,sub:"客服与买家账号"},
@@ -319,28 +387,26 @@ function renderFilterOptions(){
   tsel.innerHTML='<option value="">全部类型</option>'+Array.from(new Set(DATA.map(function(r){return r.type;}).filter(Boolean))).sort().map(function(t){return '<option value="'+esc(t)+'">'+esc(t)+"</option>";}).join("");
   tsel.value=tcur;
 }
+function filterSessions(sessions){
+  if(!state.kind) return sessions;
+  return sessions.filter(function(s){ return state.kind==="broadcast"?s.broadcast:!s.broadcast; });
+}
 function renderConsumerList(){
-  const consumers=buildConsumers();
-  $("consumerCount").textContent=consumers.length+" 位";
-  const kw=state.keyword.trim().toLowerCase();
-  const matched=consumers.filter(function(c){
-    if(state.from&&c.max&&c.max.slice(0,10)<state.from) return false;
-    if(state.to&&c.min&&c.min.slice(0,10)>state.to) return false;
-    if(kw&&(c.id+" "+c.account).toLowerCase().indexOf(kw)===-1) return false;
-    return true;
-  });
-  if(!matched.length){
-    $("consumerList").innerHTML='<div class="empty" style="padding:40px 14px"><h3>'+(DATA.length?"没有匹配的消费者":"暂无数据")+'</h3><p>'+(DATA.length?"试试调整筛选条件。":"点击右上角「追加导入表格」开始录入聊天记录。")+'</p></div>';
+  const sessions=filterSessions(buildSessions(getFiltered()));
+  $("consumerCount").textContent=sessions.length+" 个会话";
+  if(!sessions.length){
+    $("consumerList").innerHTML='<div class="empty" style="padding:40px 14px"><h3>'+(DATA.length?"没有匹配的会话":"暂无数据")+'</h3><p>'+(DATA.length?"试试调整筛选条件或会话间隔。":"点击右上角「追加导入表格」开始录入聊天记录。")+'</p></div>';
     return;
   }
-  $("consumerList").innerHTML=matched.map(function(c){
-    const active=state.consumerId===c.id;
-    return '<div class="c-item'+(active?" active":"")+'" data-id="'+esc(c.id)+'"><div class="c-id">'+esc(c.id)+'</div>'+(c.account?'<div class="c-acc">'+esc(c.account)+'</div>':"")+'<div class="c-meta"><span>消息 <b>'+c.count+'</b></span><span>'+esc((c.min||"—").slice(0,10))+' ~ '+esc((c.max||"—").slice(0,10))+'</span></div></div>';
+  $("consumerList").innerHTML=sessions.map(function(s){
+    const active=state.sessionId===s.id;
+    const tag=s.broadcast?'<span class="s-tag broadcast">营销广播</span>':'<span class="s-tag real">真实咨询</span>';
+    return '<div class="c-item'+(active?" active":"")+'" data-id="'+esc(s.id)+'"><div class="c-id">'+esc(s.consumerId)+tag+'</div>'+(s.account?'<div class="c-acc">'+esc(s.account)+'</div>':"")+'<div class="c-meta"><span>消息 <b>'+s.msgs.length+'</b></span><span>'+esc((s.start||"—").slice(0,16))+' ~ '+esc((s.end||"—").slice(0,16))+'</span></div><div class="sess-summary">'+esc(sessionSummary(s))+'</div></div>';
   }).join("");
   Array.prototype.forEach.call($("consumerList").querySelectorAll(".c-item"),function(el){
     el.addEventListener("click",function(){
-      state.consumerId=(state.consumerId===el.dataset.id)?"":el.dataset.id;
-      state.limit=200; $("fConsumer").value=state.consumerId; renderConsumerList(); renderTimeline(); updateAiScope();
+      state.sessionId=(state.sessionId===el.dataset.id)?"":el.dataset.id;
+      state.limit=200; renderConsumerList(); renderTimeline(); updateAiScope();
     });
   });
 }
@@ -363,42 +429,52 @@ function mediaHtml(r){
   return '<div class="media"><img src="'+esc(url)+'" alt="附件" loading="lazy" onclick="window.open(this.src,\'_blank\')"><a href="'+esc(url)+'" target="_blank" rel="noopener">查看原图 / 附件 ↗</a></div>';
 }
 function renderTimeline(){
-  const list=getFiltered();
+  const allSessions=filterSessions(buildSessions(getFiltered()));
+  const sessions=state.sessionId?allSessions.filter(function(s){return s.id===state.sessionId;}):allSessions;
+  const list=sessions.reduce(function(a,s){return a.concat(s.msgs);},[]);
   $("tlCount").textContent=list.length.toLocaleString()+" 条";
   const box=$("timeline");
   if(!list.length){
     box.innerHTML='<div class="empty"><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><h3>'+(DATA.length?"没有符合条件的聊天记录":"暂无聊天记录")+'</h3><p>'+(DATA.length?"调整消费者 ID、日期、发送方或关键词后再试。":"点击右上角「追加导入表格」导入 CSV / JSON 文件，数据会自动保存在本机浏览器中。")+'</p></div>';
     return;
   }
-  const shown=list.slice(0,state.limit), isAll=!state.consumerId;
-  let html='<div class="tl-toolbar"><span class="summary">共 <b>'+list.length.toLocaleString()+'</b> 条记录，当前显示前 '+shown.length.toLocaleString()+' 条 · 按时间升序</span></div>';
-  html+=shown.map(function(r){
-    const isBuyer=r.account&&r.sender===r.account;
-    const isSystem=!isBuyer&&(/助手|系统/.test(r.sender||"")||r.type==="消息卡片");
-    const role=isBuyer?"buyer":(isSystem?"system":"seller");
-    const avatarText=isBuyer?"买":(isSystem?"系":"客");
-    let body="", content=(r.content||"").trim(), media=mediaHtml(r);
-    const isJsonCard=r.type==="消息卡片"&&/^\{/.test(content);
-    if(content&&!(isJsonCard&&media)) body+='<div class="content-text">'+hl(r.content,state.keyword.trim())+'</div>';
-    body+=media;
-    if(!body) body='<div class="content-text" style="opacity:.6">（无文本内容）</div>';
-    const cls=r.type==="消息卡片"?"msg-card":(r.type==="文件"||r.type==="图片"?"file":"");
-    return '<div class="msg '+role+'"><div class="avatar">'+avatarText+'</div><div class="msg-body"><div class="msg-meta"><span class="sender">'+esc(r.sender||"未知发送方")+'</span><span class="tag '+cls+'">'+esc(r.type||"消息")+'</span><span>'+esc(r.time||"无时间")+'</span>'+(isAll?'<span class="cid">ID '+esc(r.consumerId)+'</span>':"")+'</div><div class="bubble">'+body+'</div></div></div>';
-  }).join("");
-  if(list.length>shown.length) html+='<button class="btn load-more" id="loadMore">显示更多（还有 '+(list.length-shown.length).toLocaleString()+' 条）</button>';
+  const shownSessions=[]; let count=0;
+  sessions.forEach(function(s){ if(count>=state.limit) return; shownSessions.push(s); count+=s.msgs.length; });
+  const isAll=!state.consumerId;
+  let html='<div class="tl-toolbar"><span class="summary">共 <b>'+list.length.toLocaleString()+'</b> 条 / '+sessions.length+' 个会话，当前显示 '+count.toLocaleString()+' 条 · 间隔阈值 '+state.gap+' 分钟</span></div>';
+  shownSessions.forEach(function(s){
+    html+='<div class="sess-sep"><span class="lbl'+(s.broadcast?" broadcast":"")+'">'+(s.broadcast?"营销广播":"会话")+' '+esc(s.consumerId)+' · '+esc((s.start||"").slice(0,16))+' · '+s.msgs.length+' 条</span></div>';
+    html+=s.msgs.map(function(r){
+      const isBuyer=r.account&&r.sender===r.account;
+      const isSystem=!isBuyer&&(/助手|系统/.test(r.sender||"")||r.type==="消息卡片");
+      const role=isBuyer?"buyer":(isSystem?"system":"seller");
+      const avatarText=isBuyer?"买":(isSystem?"系":"客");
+      let body="", content=(r.content||"").trim(), media=mediaHtml(r);
+      const isJsonCard=r.type==="消息卡片"&&/^\{/.test(content);
+      if(content&&!(isJsonCard&&media)) body+='<div class="content-text">'+hl(r.content,state.keyword.trim())+'</div>';
+      body+=media;
+      if(!body) body='<div class="content-text" style="opacity:.6">（无文本内容）</div>';
+      const cls=r.type==="消息卡片"?"msg-card":(r.type==="文件"||r.type==="图片"?"file":"");
+      return '<div class="msg '+role+'"><div class="avatar">'+avatarText+'</div><div class="msg-body"><div class="msg-meta"><span class="sender">'+esc(r.sender||"未知发送方")+'</span><span class="tag '+cls+'">'+esc(r.type||"消息")+'</span><span>'+esc(r.time||"无时间")+'</span>'+(isAll?'<span class="cid">ID '+esc(r.consumerId)+'</span>':"")+'</div><div class="bubble">'+body+'</div></div></div>';
+    }).join("");
+  });
+  if(shownSessions.length<sessions.length) html+='<button class="btn load-more" id="loadMore">显示更多会话（还有 '+(sessions.length-shownSessions.length)+' 个）</button>';
   box.innerHTML=html;
   const lm=$("loadMore"); if(lm) lm.addEventListener("click",function(){ state.limit+=200; renderTimeline(); });
 }
-function renderAll(){ renderStats(); renderFilterOptions(); renderConsumerList(); renderTimeline(); updateAiScope(); }
+function renderAll(){ state.sessionId=""; renderStats(); renderFilterOptions(); renderConsumerList(); renderTimeline(); updateAiScope(); }
 
-function refreshFilter(k){ return function(){ state[k]=$(this).value; state.limit=200; if(k==="from"||k==="to") clearQuickActive(); renderConsumerList(); renderTimeline(); updateAiScope(); }; }
-["fConsumer","fFrom","fTo","fSender","fKeyword","fType"].forEach(function(id){
-  const key={fConsumer:"consumerId",fFrom:"from",fTo:"to",fSender:"sender",fKeyword:"keyword",fType:"type"}[id];
+function refreshFilter(k){ return function(){ state[k]=this.value; state.limit=200; state.sessionId=""; if(k==="from"||k==="to") clearQuickActive(); renderConsumerList(); renderTimeline(); updateAiScope(); }; }
+["fConsumer","fFrom","fTo","fSender","fKeyword","fType","fKind"].forEach(function(id){
+  const key={fConsumer:"consumerId",fFrom:"from",fTo:"to",fSender:"sender",fKeyword:"keyword",fType:"type",fKind:"kind"}[id];
   $(id).addEventListener("input",refreshFilter(key)); $(id).addEventListener("change",refreshFilter(key));
 });
+function onGapChange(){ state.gap=Math.max(1,Math.min(10080,Number($("fGap").value)||30)); state.sessionId=""; state.limit=200; renderStats(); renderConsumerList(); renderTimeline(); updateAiScope(); }
+$("fGap").addEventListener("input",onGapChange);
+$("fGap").addEventListener("change",onGapChange);
 $("clearBtn").addEventListener("click",function(){
-  ["fConsumer","fFrom","fTo","fSender","fKeyword","fType"].forEach(function(id){$(id).value="";});
-  state.consumerId="";state.from="";state.to="";state.sender="";state.keyword="";state.type="";state.limit=200;
+  ["fConsumer","fFrom","fTo","fSender","fKeyword","fType","fKind"].forEach(function(id){$(id).value="";});
+  state.consumerId="";state.from="";state.to="";state.sender="";state.keyword="";state.type="";state.kind="";state.sessionId="";state.limit=200;
   clearQuickActive(); renderConsumerList(); renderTimeline(); updateAiScope();
 });
 function clearQuickActive(){ Array.prototype.forEach.call(document.querySelectorAll(".q-btn"),function(b){b.classList.remove("active");}); }
@@ -414,7 +490,7 @@ Array.prototype.forEach.call(document.querySelectorAll(".q-btn"),function(btn){
     if(k==="month"){ from=fmt(new Date(t.getFullYear(),t.getMonth(),1)); to=fmt(t); }
     if(k==="lastmonth"){ const y=t.getFullYear(),m=t.getMonth(); from=fmt(new Date(y,m-1,1)); to=fmt(new Date(y,m,0)); }
     if(k==="all"){ from=to=""; }
-    $("fFrom").value=from; $("fTo").value=to; state.from=from; state.to=to; state.limit=200;
+    $("fFrom").value=from; $("fTo").value=to; state.from=from; state.to=to; state.sessionId=""; state.limit=200;
     clearQuickActive(); btn.classList.add("active"); renderConsumerList(); renderTimeline(); updateAiScope();
   });
 });
@@ -493,42 +569,97 @@ function normalizeRows(rows){
 
 /* ---------- AI 分析 ---------- */
 $("aiHead").addEventListener("click",function(){ $("aiPanel").classList.toggle("collapsed"); });
-function fillAiForm(){
-  const mode=aiCfg.mode||"preset", preset=aiCfg.preset||"deepseek";
-  $("aiMode").value=mode; $("aiPreset").value=preset;
-  $("aiBase").value=aiCfg.base_url||PRESETS[preset].base_url;
-  $("aiModel").value=aiCfg.model||PRESETS[preset].model;
-  $("aiKey").value=""; $("aiKey").placeholder=aiCfg.api_key?"已配置（留空表示不修改）":"输入 API Key";
-  $("aiMaxRows").value=aiCfg.max_rows||500;
-  $("aiCustomRule").value=aiCfg.custom_rule||"";
-  Array.prototype.forEach.call(document.querySelectorAll(".dim input"),function(c){ c.checked=(aiCfg.dimensions||["service_quality"]).indexOf(c.value)!==-1; });
-  toggleModeFields(); toggleCustomRule();
+let editingProvId = null;
+function activeProvider(){ return (aiCfg.providers||[]).find(function(p){return p.id===aiCfg.activeId;})||null; }
+function renderProviders(){
+  const list=$("provList"), provs=aiCfg.providers||[];
+  if(!provs.length){
+    list.innerHTML='<div class="empty" style="padding:22px 12px"><h3>尚未添加模型供应商</h3><p>点击右上角「＋ 添加供应商」，填写 API 地址、模型 ID 与 Key 即可。已内置常见服务商预设，选择后自动填充地址与模型。</p></div>';
+    return;
+  }
+  list.innerHTML=provs.map(function(p){
+    const pre=PRESETS[p.type];
+    const typeName=(pre&&pre.label)||p.type||"自定义";
+    const active=p.id===aiCfg.activeId;
+    return '<div class="prov-item'+(active?" active":"")+'" data-id="'+esc(p.id)+'">'+
+      '<span class="p-radio"></span><div class="p-info"><div class="p-name">'+esc(p.name)+(active?' <span style="font-size:10px;color:var(--primary)">默认</span>':"")+'</div>'+
+      '<div class="p-meta">'+esc(typeName)+' · '+esc(p.model||"—")+' · '+esc(p.base_url||"—")+'</div></div>'+
+      '<div class="p-ops"><button data-op="edit" data-id="'+esc(p.id)+'">编辑</button><button data-op="del" data-id="'+esc(p.id)+'">删除</button></div></div>';
+  }).join("");
+  Array.prototype.forEach.call(list.querySelectorAll(".prov-item"),function(el){
+    el.addEventListener("click",function(e){
+      if(e.target.closest(".p-ops")) return;
+      aiCfg.activeId=el.dataset.id; persistAiCfg(); renderProviders();
+    });
+  });
+  Array.prototype.forEach.call(list.querySelectorAll(".p-ops button"),function(btn){
+    btn.addEventListener("click",function(e){
+      e.stopPropagation();
+      const id=btn.dataset.id;
+      if(btn.dataset.op==="edit") openProvForm(id);
+      else{
+        aiCfg.providers=(aiCfg.providers||[]).filter(function(p){return p.id!==id;});
+        if(aiCfg.activeId===id) aiCfg.activeId=aiCfg.providers.length?aiCfg.providers[0].id:"";
+        persistAiCfg(); renderProviders(); toast("供应商已删除。","ok");
+      }
+    });
+  });
 }
-function collectAiCfg(){
-  const mode=$("aiMode").value, preset=$("aiPreset").value;
-  const dims=Array.prototype.filter.call(document.querySelectorAll(".dim input"),function(c){return c.checked;}).map(function(c){return c.value;});
-  aiCfg={mode:mode,preset:preset,base_url:$("aiBase").value.trim(),model:$("aiModel").value.trim(),
-    api_key:$("aiKey").value.trim()||aiCfg.api_key||"",
-    max_rows:Math.max(1,Math.min(5000,Number($("aiMaxRows").value)||500)),
-    custom_rule:$("aiCustomRule").value.trim(),dimensions:dims};
-  return aiCfg;
+function openProvForm(id){
+  editingProvId=id||null;
+  const p=id?(aiCfg.providers||[]).find(function(x){return x.id===id;}):null;
+  $("provFormTitle").textContent=p?"编辑供应商":"添加模型供应商";
+  $("pvName").value=p?p.name:"";
+  $("pvType").value=p?p.type:"deepseek";
+  $("pvBase").value=p?p.base_url:"";
+  $("pvModel").value=p?p.model:"";
+  $("pvKey").value=""; $("pvKey").placeholder=p&&p.api_key?"已配置（留空保持不变）":"本地模型可留空";
+  $("pvMaxTokens").value=p?(p.max_tokens||3000):3000;
+  applyPvPreset($("pvType").value,!p);
+  $("provForm").classList.remove("hidden");
 }
-function toggleModeFields(){
-  const mode=$("aiMode").value;
-  $("presetWrap").classList.toggle("hidden",mode!=="preset");
+function closeProvForm(){ $("provForm").classList.add("hidden"); editingProvId=null; }
+function applyPvPreset(k,overwrite){
+  const p=PRESETS[k]; if(!p)return;
+  if(overwrite||!$("pvBase").value) $("pvBase").value=p.base_url;
+  if(overwrite||!$("pvModel").value) $("pvModel").value=p.model;
 }
+function saveProvider(){
+  const name=$("pvName").value.trim()||$("pvType").value;
+  const type=$("pvType").value, base=$("pvBase").value.trim(), model=$("pvModel").value.trim();
+  if(!base){ toast("请填写 API 地址（base_url）。","err"); return; }
+  if(!model){ toast("请填写模型 ID。","err"); return; }
+  const old=editingProvId?(aiCfg.providers||[]).find(function(x){return x.id===editingProvId;}):null;
+  const p={id:old?old.id:("prov_"+Date.now()),name:name,type:type,base_url:base,model:model,
+    api_key:$("pvKey").value.trim()||(old&&old.api_key)||"",max_tokens:Math.max(100,Number($("pvMaxTokens").value)||3000)};
+  if(!aiCfg.providers) aiCfg.providers=[];
+  if(old){ aiCfg.providers=aiCfg.providers.map(function(x){return x.id===p.id?p:x;}); }
+  else aiCfg.providers.push(p);
+  if(!aiCfg.activeId) aiCfg.activeId=p.id;
+  persistAiCfg(); closeProvForm(); renderProviders(); toast("供应商已保存。","ok");
+}
+$("provAddBtn").addEventListener("click",function(){ openProvForm(null); });
+$("provSaveBtn").addEventListener("click",saveProvider);
+$("provCancelBtn").addEventListener("click",closeProvForm);
+$("pvType").addEventListener("change",function(){ applyPvPreset(this.value,true); });
 function toggleCustomRule(){
   const c=Array.prototype.find.call(document.querySelectorAll(".dim input"),function(x){return x.value==="custom"&&x.checked;});
   $("customRuleWrap").classList.toggle("hidden",!c);
 }
-$("aiMode").addEventListener("change",function(){
-  toggleModeFields();
-  if(this.value==="preset") applyPreset($("aiPreset").value);
-});
-$("aiPreset").addEventListener("change",function(){ applyPreset(this.value); });
-function applyPreset(k){ const p=PRESETS[k]; if(p){ $("aiBase").value=p.base_url; $("aiModel").value=p.model; } }
 document.querySelectorAll(".dim input").forEach(function(c){ c.addEventListener("change",toggleCustomRule); });
-$("aiSaveBtn").addEventListener("click",function(){ collectAiCfg(); if(persistAiCfg()){ toast("AI 配置已保存到本地浏览器。","ok"); fillAiForm(); } });
+function fillAiForm(){
+  $("aiMaxRows").value=aiCfg.max_rows||500;
+  $("aiCustomRule").value=aiCfg.custom_rule||"";
+  Array.prototype.forEach.call(document.querySelectorAll(".dim input"),function(c){ c.checked=(aiCfg.dimensions||["service_quality"]).indexOf(c.value)!==-1; });
+  if(!aiCfg.providers) aiCfg.providers=[];
+  renderProviders(); toggleCustomRule();
+}
+function collectAiCfg(){
+  aiCfg.max_rows=Math.max(1,Math.min(5000,Number($("aiMaxRows").value)||500));
+  aiCfg.custom_rule=$("aiCustomRule").value.trim();
+  aiCfg.dimensions=Array.prototype.filter.call(document.querySelectorAll(".dim input"),function(c){return c.checked;}).map(function(c){return c.value;});
+  return aiCfg;
+}
 function updateAiScope(){ $("aiScopeNote").textContent="当前筛选 "+getFiltered().length.toLocaleString()+" 条 · 最多发送 "+(Number($("aiMaxRows").value)||500)+" 条"; }
 $("aiMaxRows").addEventListener("input",updateAiScope);
 
@@ -557,10 +688,12 @@ function buildMessages(dim,rows,cfg){
 }
 function normalizeBase(u){ let x=String(u||"").trim().replace(/\/+$/,""); if(!x)throw new Error("API 地址为空"); if(/\/chat\/completions$/.test(x))x=x.replace(/\/chat\/completions$/,""); return x; }
 async function callAI(messages,cfg){
-  const url=normalizeBase(cfg.base_url)+"/chat/completions";
+  const p=activeProvider();
+  if(!p) throw new Error("请先添加并选择一个模型供应商");
+  const url=normalizeBase(p.base_url)+"/chat/completions";
   const headers={"Content-Type":"application/json"};
-  if(cfg.api_key) headers.Authorization="Bearer "+cfg.api_key;
-  const body={model:cfg.model||"gpt-4o-mini",messages:messages,temperature:0.3,max_tokens:3000,stream:false};
+  if(p.api_key) headers.Authorization="Bearer "+p.api_key;
+  const body={model:p.model||"gpt-4o-mini",messages:messages,temperature:0.3,max_tokens:p.max_tokens||3000,stream:false};
   let resp,text;
   try{
     resp=await fetch(url,{method:"POST",headers:headers,body:JSON.stringify(body)});
@@ -572,15 +705,17 @@ async function callAI(messages,cfg){
   if(!resp.ok){ const m=data.error&&data.error.message||data.message||JSON.stringify(data).slice(0,300); throw new Error("AI 接口错误（HTTP "+resp.status+"）："+m); }
   const content=data.choices&&data.choices[0]&&data.choices[0].message&&data.choices[0].message.content;
   if(!content) throw new Error("AI 返回内容为空"+(data.error?"："+data.error:""));
-  return {content:String(content),model:data.model||cfg.model||"",usage:data.usage||null};
+  return {content:String(content),model:data.model||p.model||"",usage:data.usage||null};
 }
 $("aiRunBtn").addEventListener("click",async function(){
   const cfg=collectAiCfg();
   const rows=getFiltered();
   if(!rows.length){ toast("当前筛选没有聊天记录，无法分析。","err"); return; }
   if(!cfg.dimensions.length){ toast("请至少选择一个分析维度。","err"); return; }
-  if(!/localhost|127\.0\.0\.1/i.test(cfg.base_url)&&!cfg.api_key){
-    toast("请先填写 API Key（本地模型可留空）。","err"); return;
+  const prov=activeProvider();
+  if(!prov){ toast("请先在上方添加并选择一个模型供应商。","err"); return; }
+  if(!/localhost|127\.0\.0\.1/i.test(prov.base_url||"")&&!prov.api_key){
+    toast("当前供应商未配置 API Key（本地模型可留空）。","err"); return;
   }
   const use=rows.slice(0,cfg.max_rows);
   const box=$("aiResult");
