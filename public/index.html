@@ -71,8 +71,6 @@ header.top h1 .dot{color:var(--primary)}
 .sess-sep .sess-line{flex:1;min-width:20px;height:1px;background:var(--border)}
 .sess-sep .lbl{background:var(--primary-soft);color:var(--primary);border-radius:999px;padding:3px 10px;font-weight:600;white-space:nowrap}
 .sess-sep .lbl.broadcast{background:#fef3c7;color:#92400e}
-.sess-sep .ai-sess-btn{flex:none;margin-left:0;border-style:solid;border-color:#c7d2fe;color:#4338ca;background:#eef2ff;font-weight:600}
-.sess-sep .ai-sess-btn:hover{border-color:#6366f1;background:#e0e7ff}
 .timeline{padding:6px 18px 18px;max-height:72vh;overflow:auto}
 .tl-toolbar{display:flex;justify-content:space-between;align-items:center;padding:12px 2px 6px;position:sticky;top:0;background:var(--card);z-index:2}
 .tl-toolbar .summary{font-size:12px;color:var(--muted)}
@@ -104,7 +102,6 @@ header.top h1 .dot{color:var(--primary)}
 .overview-report ul{margin:0;padding-inline-start:20px}
 .overview-report p{margin:4px 0 0}
 
-.ai-sess-btn{white-space:nowrap}
 .ai-card{margin:8px 0 4px;border:1px solid #c7d2fe;border-radius:10px;background:linear-gradient(180deg,#eef2ff,#f8fafc);padding:10px 13px;clear:both}
 .ai-head{font-size:12px;font-weight:700;color:#4338ca;margin-bottom:5px}
 .ai-head .ai-meta{font-weight:400;color:#818cf8;margin-left:6px}
@@ -279,14 +276,12 @@ let ANN = {};            // { [sig]: { tags:[], note:string, updatedAt:string } 
 let SENSITIVE = [];      // 敏感词列表（存 Host sensitive.json）
 let sensVersion = "";
 let AI_STATUS = { enabled:false, provider:"", model:"", maxTokens:800, llmAvailable:false, providers:[], models:[], routeMissing:false, error:"" };
-let AI_RUNNING = false;  // 防止重复点击
 let recordsVersion = ""; // 服务端 records 版本，用于乐观并发校验
 let annVersion = "";     // 服务端 annotations 版本
 let annSaving = false;
 let recordsSaving = false;
 let sessionCache = null;
 let restoring = false;
-const unsavedAi = new Map();
 const state = { consumerId:"", from:"", to:"", sender:"", keyword:"", type:"", kind:"", annTag:"", gap:30, sessionId:"", limit:200 };
 
 function $(id){ return document.getElementById(id); }
@@ -331,8 +326,8 @@ function toast(msg,kind){
 function updateStorageControls(){
   const busy=recordsSaving||restoring;
   $("importBtn").disabled=!recordsVersion||busy;
-  $("clearDataBtn").disabled=!recordsVersion||!annVersion||busy||annSaving||AI_RUNNING;
-  $("restoreBtn").disabled=busy||annSaving||AI_RUNNING;
+  $("clearDataBtn").disabled=!recordsVersion||!annVersion||busy||annSaving;
+  $("restoreBtn").disabled=busy||annSaving;
 }
 async function fetchRecords(){
   try{
@@ -478,8 +473,7 @@ async function fetchAiStatus(){
 function aiResultHtml(s){
   if(!s.msgs.length) return "";
   const a=annOf(s.msgs[0]);
-  const pending=unsavedAi.get(annKey(s.msgs[0]));
-  const ai=pending||(a&&a.ai);
+  const ai=a&&a.ai;
   if(!ai) return "";
   const r=ai.result||{};
   const parts=[];
@@ -496,48 +490,8 @@ function aiResultHtml(s){
   }
   if(!parts.length && r.raw) parts.push('原始输出：'+esc(String(r.raw).slice(0,300)));
   if(!parts.length) parts.push('（无结构化结果）');
-  return '<div class="ai-card"><div class="ai-head">✦ AI '+(ai.mode==="qc"?"质检":"总结")+' <span class="ai-meta">'+esc(ai.model||"")+(pending?" · 未保存":"")+(typeof ai.elapsedMs==="number"?" · "+(ai.elapsedMs/1000).toFixed(1)+"s":"")+'</span></div>'
+  return '<div class="ai-card"><div class="ai-head">✦ AI '+(ai.mode==="qc"?"质检":"总结")+' <span class="ai-meta">'+esc(ai.model||"")+(typeof ai.elapsedMs==="number"?" · "+(ai.elapsedMs/1000).toFixed(1)+"s":"")+'</span></div>'
     +'<div class="ai-body">'+parts.join(" · ")+'</div></div>';
-}
-/** 对一个会话运行 AI 分析 */
-async function runSessionAi(sessionId, mode){
-  if(AI_RUNNING){ toast("上一次分析还在进行中，请稍候。","err"); return; }
-  if(!recordsVersion||!annVersion||annSaving||recordsSaving||restoring){
-    toast("当前无法保存 AI 结果，请待本机数据加载或保存完成后再试。","err");
-    return;
-  }
-  if(!AI_STATUS.enabled){ toast("AI 分析未启用，请先在「AI 设置」中打开。","err"); return; }
-  if(!AI_STATUS.model){ toast("尚未选择模型，请先在「AI 设置」中选择。","err"); return; }
-  const allSessions=getVisibleSessions();
-  const sess=allSessions.find(function(x){ return x.id===sessionId; });
-  if(!sess||!sess.msgs.length){ toast("找不到该会话。","err"); return; }
-  if(sess.visibleMsgs.length<sess.msgs.length&&!confirm(
-    "将对完整会话进行 AI 分析，包括 "+(sess.msgs.length-sess.visibleMsgs.length)+" 条被筛选隐藏的消息。继续？"
-  )) return;
-  const sigs=sess.msgs.map(function(r){ return sig(r); });
-  const key=annKey(sess.msgs[0]);
-  AI_RUNNING=true;
-  updateStorageControls();
-  try{
-    const res=await dashboardFetch("/ai/analyze",{
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({mode:mode||"summary", sigs:sigs, key:key}),
-    });
-    const p=await res.json();
-    if(!res.ok||!p.ok) throw new Error(p.error||("HTTP "+res.status));
-    if(p.saved){
-      unsavedAi.delete(key);
-      const reloaded=await fetchAnnotations();
-      toast(reloaded?"AI 结果已保存。":"AI 结果已保存，刷新后可重新读取。",reloaded?"ok":"err");
-    }else{
-      unsavedAi.set(key,{...p,result:p.result||{raw:p.raw}});
-      toast("AI 已返回结果，但本机保存失败。","err");
-    }
-    renderConsumerList(); renderTimeline();
-  }catch(e){
-    toast("AI 分析失败："+(e&&e.message?e.message:String(e)),"err");
-  }finally{ AI_RUNNING=false; updateStorageControls(); }
 }
 function annOf(r){ return ANN[annKey(r)]||null; }
 // 一个会话的标签并集（消息级标注聚合）
@@ -724,7 +678,6 @@ function renderTimeline(){
   let html='<div class="tl-toolbar"><span class="summary">共 <b>'+visibleCount.toLocaleString()+'</b> 条 / '+sessions.length+' 个会话，当前显示 '+count.toLocaleString()+' 条 · 间隔阈值 '+state.gap+' 分钟</span></div>';
   shownSessions.forEach(function(s){
     html+='<div class="sess-sep"><span class="sess-line"></span><span class="lbl'+(s.broadcast?" broadcast":"")+'">'+(s.broadcast?"营销广播":"会话")+' '+esc(s.consumerId)+' · '+esc((s.start||"").slice(0,16))+' · '+s.msgs.length+' 条</span>'
-      +'<button class="ann-btn ai-sess-btn" data-sess="'+esc(s.id)+'" title="用 AI 分析完整会话">✦ AI 分析</button>'
       +'<span class="sess-line"></span></div>'
       +aiResultHtml(s);
     html+=s.visibleMsgs.map(function(r){
@@ -747,14 +700,7 @@ function renderTimeline(){
   box.innerHTML=html;
   const lm=$("loadMore"); if(lm) lm.addEventListener("click",function(){ state.limit+=200; renderTimeline(); });
   Array.prototype.forEach.call(box.querySelectorAll(".ann-btn"),function(btn){
-    if(btn.dataset.sess) return; // 会话级 AI 按钮单独绑定
     btn.addEventListener("click",function(ev){ openAnnPop(btn.dataset.sig,btn,ev); });
-  });
-  Array.prototype.forEach.call(box.querySelectorAll(".ai-sess-btn"),function(btn){
-    btn.addEventListener("click",function(ev){
-      ev.stopPropagation();
-      runSessionAi(btn.dataset.sess, "summary");
-    });
   });
 }
 
@@ -767,7 +713,7 @@ function editAnnotation(current,tags,note){
   return Object.keys(saved).length?saved:null;
 }
 function openAnnPop(key,anchor,ev){
-  if(!annVersion||annSaving||AI_RUNNING||restoring){
+  if(!annVersion||annSaving||restoring){
     toast("当前无法保存标注，请待本机标注加载或保存完成后再试。","err");
     return;
   }
@@ -1293,7 +1239,7 @@ function renderAiDialog(){
     +'<div class="imp-sec"><h4>启用 AI 分析</h4>'
       +'<label style="display:inline-flex;align-items:center;gap:7px;font-size:13px;cursor:pointer">'
       +'<input type="checkbox" id="aiEnabled"'+(d.enabled?" checked":"")+'> 允许对本机会话记录调用模型分析</label>'
-      +'<div class="exp-note">关闭后无法启动全量或会话分析。</div>'
+      +'<div class="exp-note">关闭后无法启动全量分析。</div>'
     +'</div>'
     +'<div class="imp-sec"><h4>模型</h4><div class="imp-map">'
       +'<div class="imp-field"><label>Provider</label><select id="aiProvider">'+provOpts+'</select></div>'
@@ -1638,14 +1584,13 @@ $("clearDataBtn").addEventListener("click",async function(){
   if(!confirm("确定清空全部 "+DATA.length.toLocaleString()+" 条聊天记录与质检标注？已有内容会保留在本机轮转备份中。")) return;
   if(DATA.length&&!(await saveRecords([], {allowShrink:true}))) return;
   const annotationsCleared=!Object.keys(ANN).length||await saveAnnotations({});
-  unsavedAi.clear();
   renderAll();
   toast(annotationsCleared?"聊天记录和质检标注均已清空。":"聊天记录已清空，质检标注清空失败。",annotationsCleared?"ok":"err");
 });
 
 /* ---------- 从备份恢复 ---------- */
 $("restoreBtn").addEventListener("click",async function(){
-  if(restoring||recordsSaving||annSaving||AI_RUNNING) return;
+  if(restoring||recordsSaving||annSaving) return;
   restoring=true;
   updateStorageControls();
   try{
@@ -1670,7 +1615,6 @@ $("restoreBtn").addEventListener("click",async function(){
     const payload=await restore.json();
     if(!restore.ok||!payload.ok) throw new Error(payload.error||("HTTP "+restore.status));
     const refreshed=target.file==="records"?await fetchRecords():await fetchAnnotations();
-    unsavedAi.clear();
     renderAll();
     toast(refreshed?"已恢复"+labels[target.file]+"，共 "+payload.count.toLocaleString()+" 条。":"备份已恢复，请刷新页面重新读取。",refreshed?"ok":"err");
   }catch(e){ toast("恢复失败："+e.message,"err"); }
