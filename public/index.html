@@ -565,7 +565,7 @@ function sessionSummary(s){
   return t?(t.content||"").trim().replace(/\s+/g," ").slice(0,40):"[无文本]";
 }
 function renderStats(){
-  const times=DATA.map(function(r){return r.time;}).filter(Boolean).sort();
+  const times=DATA.map(function(r){return recordDate(r.time);}).filter(Boolean).sort();
   const senders=new Set(), types=new Set();
   DATA.forEach(function(r){ if(r.sender)senders.add(r.sender); if(r.type)types.add(r.type); });
   const min=times[0]?times[0].slice(0,10):"—";
@@ -640,8 +640,10 @@ function getFiltered(){
   const kw=state.keyword.trim().toLowerCase(), sd=state.sender.trim().toLowerCase();
   return DATA.filter(function(r){
     if(state.consumerId&&r.consumerId!==state.consumerId) return false;
-    if(state.from&&(!r.time||r.time.slice(0,10)<state.from)) return false;
-    if(state.to&&(!r.time||r.time.slice(0,10)>state.to)) return false;
+    if(state.from||state.to){
+      const day=recordDate(r.time);
+      if(!day||(state.from&&day<state.from)||(state.to&&day>state.to)) return false;
+    }
     if(state.type&&r.type!==state.type) return false;
     if(sd&&(r.sender||"").toLowerCase().indexOf(sd)===-1) return false;
     if(kw&&((r.content||"")+" "+(r.sender||"")+" "+(r.file||"")+" "+(r.consumerId||"")).toLowerCase().indexOf(kw)===-1) return false;
@@ -796,16 +798,7 @@ $("fileInput").addEventListener("change",function(e){
   reader.onload=function(ev){
     try{
       const text=String(ev.target.result||"");
-      let parsed;
-      if(/\.json$/i.test(file.name)){
-        const obj=JSON.parse(text);
-        const arr=Array.isArray(obj)?obj:(obj.records||obj.data||[]);
-        if(!Array.isArray(arr)||!arr.length) throw new Error("JSON 中没有数据。");
-        // JSON 已经是对象数组：直接按字段名映射，跳过 CSV 表头逻辑
-        const rows=[Object.keys(arr[0]||{})].concat(arr.map(function(o){return Object.keys(arr[0]||{}).map(function(k){return o[k];});}));
-        parsed=rows;
-      }
-      else parsed=parseCSV(text);
+      const parsed=/\.json$/i.test(file.name)?parseJsonRows(JSON.parse(text)):parseCSV(text);
       if(!parsed.length) throw new Error("文件为空或无法解析。");
       const { ix }=mapColumns(parsed[0]);
       openImportPreview(file.name, parsed, ix);
@@ -944,7 +937,15 @@ const EXPORT_STATE={ scope:"filtered", format:"csv", fields:null, sessionNo:fals
 
 /** 收集导出范围内的记录（保持会话内时间顺序） */
 function collectExportRows(scope){
-  if(scope==="all") return DATA.slice().sort(function(a,b){ return String(a.time).localeCompare(String(b.time)); });
+  if(scope==="all"){
+    const rows=DATA.slice().sort(function(a,b){ return String(a.time).localeCompare(String(b.time)); });
+    if(!EXPORT_STATE.sessionNo) return rows;
+    const sessionIds=new Map();
+    getAllSessions().forEach(function(s){
+      s.msgs.forEach(function(r){ sessionIds.set(r,s.id); });
+    });
+    return rows.map(function(r){ return {...r,__sess:sessionIds.get(r)}; });
+  }
   const allSessions=getVisibleSessions();
   const sessions=state.sessionId
     ? allSessions.filter(function(s){ return s.id===state.sessionId; })
@@ -952,7 +953,7 @@ function collectExportRows(scope){
   const rows=[];
   sessions.forEach(function(s){
     s.visibleMsgs.forEach(function(r){
-      rows.push(EXPORT_STATE.sessionNo?Object.assign({},r,{__sess:s.id,__sessStart:s.start}):r);
+      rows.push(EXPORT_STATE.sessionNo?{...r,__sess:s.id}:r);
     });
   });
   return rows;
@@ -975,13 +976,12 @@ function closeExportDialog(){
 function renderExportDialog(){
   const s=EXPORT_STATE; if(!s.box) return;
   const scopeInfo={
-    filtered:{n:collectExportRows("filtered").length,label:"当前筛选结果"},
-    all:{n:DATA.length,label:"全部 "+DATA.length.toLocaleString()+" 条"},
+    filtered:collectExportRows("filtered").length,
+    all:DATA.length,
   };
-  const curScope=scopeInfo[s.scope]||scopeInfo.filtered;
   const scopeOpts=[["filtered","当前筛选结果"],["all","全部数据"]].map(function(p){
     return '<button type="button" class="exp-opt" data-scope="'+p[0]+'" data-on="'+(s.scope===p[0])+'">'+p[1]
-      +'<small>'+(p[0]==="filtered"?curScope.n.toLocaleString()+" 条":"共 "+DATA.length.toLocaleString()+" 条")+'</small></button>';
+      +'<small>'+("共 "+scopeInfo[p[0]].toLocaleString()+" 条")+'</small></button>';
   }).join("");
   const fmtOpts=[["csv","CSV"],["json","JSON"]].map(function(p){
     return '<button type="button" class="exp-opt" data-fmt="'+p[0]+'" data-on="'+(s.format===p[0])+'">'+p[1]
@@ -1041,7 +1041,7 @@ function updateExportSummary(){
   const s=EXPORT_STATE; if(!s.box) return;
   const el=s.box.querySelector("#expSum"); if(!el) return;
   const rows=collectExportRows(s.scope);
-  const cols=s.fields.length+(s.sessionNo?1:0)+(s.annTags?1:0);
+  const cols=s.fields.length+(s.sessionNo?1:0)+(s.annTags?2:0);
   el.innerHTML='将导出 <b>'+rows.length.toLocaleString()+'</b> 行 × <b>'+cols+'</b> 列（'+(s.format==="csv"?"CSV":"JSON")+'）'
     +(s.fields.length===0?'<span style="color:var(--danger)"> · 未选任何字段，无法导出</span>':"");
   const dl=s.box.querySelector('[data-act="download"]');
@@ -1070,8 +1070,8 @@ function buildExportRows(){
   rows.forEach(function(r){
     const cells=[];
     s.fields.forEach(function(k){ cells.push(csvCell(csvSafe(r[k]))); });
-    if(s.sessionNo) cells.push(csvCell(String(r.__sess||"")));
-    if(s.annTags){ const a=annOf(r); cells.push(csvCell(a&&Array.isArray(a.tags)?a.tags.join("|"):"")); cells.push(csvCell(csvSafe(a&&a.note?a.note:""))); }
+    if(s.sessionNo) cells.push(csvCell(csvSafe(r.__sess||"")));
+    if(s.annTags){ const a=annOf(r); cells.push(csvCell(csvSafe(a&&Array.isArray(a.tags)?a.tags.join("|"):""))); cells.push(csvCell(csvSafe(a&&a.note?a.note:""))); }
     lines.push(cells.join(","));
   });
   return lines;
@@ -1636,6 +1636,18 @@ function parseCSV(text){
   if(field.length||row.length){row.push(field);rows.push(row);}
   return rows.filter(function(r){return r.some(function(x){return String(x).trim()!=="";});});
 }
+function parseJsonRows(input){
+  const records=Array.isArray(input)?input:(input?.records??input?.data);
+  if(!Array.isArray(records)||!records.length) throw new Error("JSON 中没有数据。");
+  const valid=records.map(function(record){
+    return record&&typeof record==="object"&&!Array.isArray(record)?record:null;
+  });
+  const keys=Array.from(new Set(valid.flatMap(function(record){ return record?Object.keys(record):[]; })));
+  if(!keys.length) throw new Error("JSON 中没有可识别的记录字段。");
+  return [keys,...valid.map(function(record){
+    return record?keys.map(function(key){ return Object.hasOwn(record,key)?record[key]:""; }):[];
+  })];
+}
 function normKey(k){return String(k||"").replace(/[\s_\-]/g,"").toLowerCase();}
 const ALIAS={
   consumerId:["消费者id","消费者编号","消费者标识","买家id","买家编号","客户id","客户编号","用户id","用户编号","会话id","会话编号","consumerid","buyerid","userid","customerid","sessionid"],
@@ -1749,11 +1761,19 @@ function countSensitive(rows, compiled){
  * 按日期（YYYY-MM-DD）统计消息量。
  * @returns {Array<{date:string,count:number}>} 按日期升序，缺失日期不补零
  */
+function recordDate(value){
+  const match=String(value??"").trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?=$|[T\s])/);
+  if(!match) return "";
+  const [,year,month,day]=match;
+  const date=year+"-"+month.padStart(2,"0")+"-"+day.padStart(2,"0");
+  const utc=new Date(date+"T00:00:00Z");
+  return Number.isFinite(utc.getTime())&&utc.getUTCDate()===Number(day)?date:"";
+}
 function aggregateByDate(rows){
   const map=new Map();
   rows.forEach(function(r){
-    const d=String(r.time||"").slice(0,10);
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    const d=recordDate(r.time);
+    if(!d) return;
     map.set(d,(map.get(d)||0)+1);
   });
   return Array.from(map.entries())

@@ -70,3 +70,56 @@ test('记录加载失败会禁用写入并保留已有快照', async () => {
   })()`)
   assert.deepEqual(JSON.parse(stateAfterError), { loaded: false, saved: false, recordsVersion: '', count: 1 })
 })
+
+test('异构 JSON 保留后续行字段，并把非对象行归为脏行', () => {
+  const run = dashboard()
+  const result = run(`(() => {
+    const records = [{ consumerId: 'demo' }, null, { consumerId: 'demo', sender: '客服', content: '后续内容' }];
+    const rows = parseJsonRows({ records });
+    return JSON.stringify(normalizeRowsWithMap(rows, mapColumns(rows[0]).ix));
+  })()`)
+  const { ok, bad } = JSON.parse(result)
+  assert.equal(ok.length, 2)
+  assert.equal(ok[1].content, '后续内容')
+  assert.equal(ok[1].sender, '客服')
+  assert.equal(bad.length, 1)
+})
+
+test('全量导出会话序号与筛选导出一致，且附加列计入汇总', () => {
+  const run = dashboard()
+  const result = run(`(() => {
+    DATA = [
+      { consumerId: 'demo-a', content: '其他', time: '2026-12-10T10:00:00+08:00' },
+      { consumerId: 'demo-b', content: '退款', time: '2026-12-10T10:20:00+08:00' },
+    ];
+    state.keyword = '退款';
+    Object.assign(EXPORT_STATE, { scope: 'all', fields: ['content'], sessionNo: true, annTags: true, format: 'json' });
+    const summary = {};
+    EXPORT_STATE.box = { querySelector: (selector) => selector === '#expSum' ? summary : {} };
+    updateExportSummary();
+    const all = buildExportRows();
+    EXPORT_STATE.scope = 'filtered';
+    const filtered = buildExportRows();
+    return JSON.stringify({ all, filtered, summary: summary.innerHTML });
+  })()`)
+  const { all, filtered, summary } = JSON.parse(result)
+  assert.equal(all.length, 2)
+  assert.equal(filtered.length, 1)
+  assert.equal(filtered[0].sessionId, all.find((record) => record.content === '退款').sessionId)
+  assert.ok(all.every((record) => record.sessionId))
+  assert.match(summary, /2<\/b> 行 × <b>4<\/b> 列/)
+})
+
+test('斜线日期参与时间范围筛选和每日图表', () => {
+  const run = dashboard()
+  const result = run(`(() => {
+    DATA = [
+      { consumerId: 'demo', time: '2026/12/10 10:00:00' },
+      { consumerId: 'demo', time: '2026-12-10T12:00:00+08:00' },
+      { consumerId: 'demo', time: '2026-12-11 10:00:00' },
+    ];
+    state.from = state.to = '2026-12-10';
+    return JSON.stringify({ visible: getFiltered().length, byDate: aggregateByDate(DATA) });
+  })()`)
+  assert.deepEqual(JSON.parse(result), { visible: 2, byDate: [{ date: '2026-12-10', count: 2 }, { date: '2026-12-11', count: 1 }] })
+})
