@@ -98,6 +98,12 @@ header.top h1 .dot{color:var(--primary)}
 .bubble mark{background:#fde68a;color:#78350f;border-radius:3px;padding:0 2px}
 .bubble mark.hit{background:#fecaca;color:#991b1b;font-weight:600;box-shadow:inset 0 -2px 0 #ef4444}
 /* ── AI 分析卡片 ── */
+.overview-progress{width:100%;accent-color:var(--primary);margin-top:8px}
+.overview-report{font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+.overview-report h4{margin:12px 0 4px}
+.overview-report ul{margin:0;padding-inline-start:20px}
+.overview-report p{margin:4px 0 0}
+
 .ai-sess-btn{white-space:nowrap}
 .ai-card{margin:8px 0 4px;border:1px solid #c7d2fe;border-radius:10px;background:linear-gradient(180deg,#eef2ff,#f8fafc);padding:10px 13px;clear:both}
 .ai-head{font-size:12px;font-weight:700;color:#4338ca;margin-bottom:5px}
@@ -212,7 +218,8 @@ header.top h1 .dot{color:var(--primary)}
       <button class="btn primary" id="importBtn" disabled>＋ 追加导入表格</button>
       <button class="btn" id="exportBtn" title="导出当前数据为 CSV / JSON">⭳ 导出</button>
       <button class="btn" id="sensBtn" title="管理敏感词并查看命中统计">⚠ 敏感词</button>
-      <button class="btn" id="aiBtn" title="AI 分析与模型设置">✦ AI</button>
+      <button class="btn primary" id="overviewBtn">✦ 分析全部记录</button>
+      <button class="btn" id="aiBtn">AI 设置</button>
       <button class="btn" id="restoreBtn" title="从自动备份恢复聊天记录或质检标注">↺ 从备份恢复</button>
       <button class="btn danger" id="clearDataBtn" disabled>恢复为空白数据</button>
       <input type="file" id="fileInput" accept=".csv,.json,text/csv,application/json" class="hidden">
@@ -499,8 +506,8 @@ async function runSessionAi(sessionId, mode){
     toast("当前无法保存 AI 结果，请待本机数据加载或保存完成后再试。","err");
     return;
   }
-  if(!AI_STATUS.enabled){ toast("AI 分析未启用，请先在「✦ AI」设置中打开。","err"); return; }
-  if(!AI_STATUS.model){ toast("尚未选择模型，请先在「✦ AI」设置中选择。","err"); return; }
+  if(!AI_STATUS.enabled){ toast("AI 分析未启用，请先在「AI 设置」中打开。","err"); return; }
+  if(!AI_STATUS.model){ toast("尚未选择模型，请先在「AI 设置」中选择。","err"); return; }
   const allSessions=getVisibleSessions();
   const sess=allSessions.find(function(x){ return x.id===sessionId; });
   if(!sess||!sess.msgs.length){ toast("找不到该会话。","err"); return; }
@@ -1279,14 +1286,14 @@ function renderAiDialog(){
     : '<option value="">'+(providers.length?"（该 provider 未返回模型，请换一个 provider）":"（请先选择 provider）")+'</option>';
 
   st.box.innerHTML='<div class="imp-head"><div><h3>AI 分析与模型设置</h3>'
-    +'<div class="imp-file">使用 DSH 已接入的模型。分析会把选中会话内容发送给模型，并消耗上游额度。</div></div>'
+    +'<div class="imp-file">使用 DSH 已接入的模型。分析会把对应范围内的消息内容发送给所选模型，并消耗上游额度。</div></div>'
     +'<button class="btn" data-act="close">关闭</button></div>'
     +'<div class="imp-body">'
     +statusHtml
     +'<div class="imp-sec"><h4>启用 AI 分析</h4>'
       +'<label style="display:inline-flex;align-items:center;gap:7px;font-size:13px;cursor:pointer">'
       +'<input type="checkbox" id="aiEnabled"'+(d.enabled?" checked":"")+'> 允许对本机会话记录调用模型分析</label>'
-      +'<div class="exp-note">关闭后时间线中的「✦ AI 分析」按钮不可用，且 /ai/analyze 会被拒绝。</div>'
+      +'<div class="exp-note">关闭后无法启动全量或会话分析。</div>'
     +'</div>'
     +'<div class="imp-sec"><h4>模型</h4><div class="imp-map">'
       +'<div class="imp-field"><label>Provider</label><select id="aiProvider">'+provOpts+'</select></div>'
@@ -1294,7 +1301,7 @@ function renderAiDialog(){
       +'<div class="imp-field"><label>单次最大 tokens</label><input type="number" id="aiMaxTokens" min="64" max="8000" value="'+d.maxTokens+'" style="border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:12px;background:#fff;color:var(--text)"></div>'
     +'</div></div>'
     +'<div class="imp-sec"><h4>隐私与成本</h4><div class="exp-note">'
-      +'· 分析时向所选模型发送完整会话的消息正文、发送方、时间和消息类型，上限约 12000 字符。无正文的附件只发送占位符。<br>'
+      +'· 全量分析会分批发送所有已导入消息的正文、发送方、时间和消息类型。单次请求上限约 12000 字符，无正文的附件只发送占位符。<br>'
       +'· 每次分析都会消耗上游模型额度；免费额度模型显示为 0 成本。<br>'
       +'· 分析结果写入本机 annotations.json，不会上传到其它地方。'
     +'</div></div>'
@@ -1348,6 +1355,145 @@ function renderAiDialog(){
   });
 }
 $("aiBtn").addEventListener("click",openAiDialog);
+
+const overviewSections={
+  topics:"主要客户诉求",
+  issues:"客服问题或风险",
+  strengths:"做得好的地方",
+  actions:"改进建议",
+};
+let overviewMask=null, overviewTimer=null;
+
+function closeOverview(){
+  clearTimeout(overviewTimer);
+  overviewMask?.remove();
+  overviewMask=null;
+}
+function renderOverview(box, job){
+  const active=job.status==="running"||job.status==="cancelling";
+  const states={
+    idle:DATA.length?"准备分析本机全部 "+DATA.length.toLocaleString()+" 条记录。":"还没有已导入的聊天记录。",
+    running:job.phase==="summarizing"?"已分析全部批次，正在汇总报告。":"正在逐批分析客服记录。",
+    cancelling:"正在停止，后续批次不会发送。",
+    cancelled:"分析已停止。",
+    failed:job.error||"全量分析失败。",
+    completed:"全量分析完成。",
+  };
+  const coverage=Number.isInteger(job.records)
+    ? "覆盖 "+job.records.toLocaleString()+" 条记录 · "+job.customers.toLocaleString()+" 位客户 · "+job.model
+    : "";
+  const progress=active?'<progress class="overview-progress" aria-label="全量分析进度" max="'+job.totalCalls+'" value="'+job.completedCalls+'"></progress>'
+    +'<div class="exp-note">已分析 '+job.completedBatches+' / '+job.batches+' 批 · 模型请求 '+job.completedCalls+' / '+job.totalCalls+'</div>':"";
+  let report="";
+  if(job.status==="completed"&&job.report){
+    report='<div class="overview-report"><h4>总体概况</h4><p>'+esc(job.report.summary)+'</p>'
+      +Object.entries(overviewSections).map(function([key,label]){
+        const items=job.report[key];
+        return '<h4>'+esc(label)+'</h4>'+(items.length
+          ?'<ul>'+items.map(function(item){return '<li>'+esc(item)+'</li>';}).join("")+'</ul>'
+          :'<p>现有记录未提供充分依据。</p>');
+      }).join("")+'</div>';
+  }
+  box.innerHTML='<div class="imp-head"><div><h3>全部客服记录分析</h3>'
+    +'<div class="imp-file">以所有已导入记录为范围。筛选条件不会限制分析。</div></div>'
+    +'<button class="btn" data-overview="close">关闭</button></div>'
+    +'<div class="imp-body"><p role="status">'+esc(states[job.status]||"")+'</p>'
+    +(coverage?'<div class="exp-note">'+esc(coverage)+'</div>':"")+progress+report+'</div>'
+    +'<div class="imp-foot"><button class="btn" data-overview="settings">AI 设置</button>'
+    +(active?'<button class="btn danger" data-overview="cancel"'+(job.status==="cancelling"?" disabled":"")+'>停止分析</button>'
+      :'<button class="btn primary" data-overview="start"'+(!recordsVersion||!DATA.length?" disabled":"")+'>'+(job.report?"重新分析全部记录":"开始分析全部记录")+'</button>')
+    +(job.report?'<button class="btn" data-overview="download">下载报告</button>':"")+'</div>';
+}
+function downloadOverview(job){
+  const report=job.report;
+  const text=["客服聊天记录全量分析",
+    "覆盖 "+job.records+" 条记录，"+job.customers+" 位客户",
+    "模型 "+job.provider+" / "+job.model,"完成时间 "+job.finishedAt,
+    "\n总体概况\n"+report.summary,...Object.entries(overviewSections).map(function([key,label]){
+      return "\n"+label+"\n"+(report[key].length?report[key].map(function(item){return "- "+item;}).join("\n"):"现有记录未提供充分依据。");
+    })].join("\n");
+  const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
+  const link=document.createElement("a");
+  link.href=url;
+  link.download="客服聊天记录全量分析.txt";
+  link.click();
+  setTimeout(function(){ URL.revokeObjectURL(url); },1000);
+}
+function openOverview(){
+  closeOverview();
+  const mask=document.createElement("div");
+  mask.className="imp-mask";
+  const box=document.createElement("div");
+  box.className="imp-box";
+  box.setAttribute("role","dialog");
+  box.setAttribute("aria-label","全部客服记录分析");
+  mask.appendChild(box);
+  document.body.appendChild(mask);
+  overviewMask=mask;
+  let job={status:"idle"}, busy=false, requestNumber=0;
+  box.innerHTML='<div class="imp-head"><h3>全部客服记录分析</h3><button class="btn" data-overview="close">关闭</button></div>'
+    +'<div class="imp-body" role="status">正在读取分析状态…</div>';
+
+  async function requestStatus(path, options){
+    clearTimeout(overviewTimer);
+    const number=++requestNumber;
+    try{
+      const res=await dashboardFetch(path,options);
+      if(res.status===404) throw new Error("全量分析接口尚未加载。请完全退出并重新打开 DSH。");
+      const result=await res.json();
+      if(!res.ok) throw new Error(result.error||("HTTP "+res.status));
+      if(overviewMask!==mask||number!==requestNumber) return;
+      job=result;
+    }catch(e){
+      if(overviewMask!==mask||number!==requestNumber) return;
+      if(options){ toast(e.message,"err"); }
+      else if(job.status!=="running"&&job.status!=="cancelling"){ job={status:"failed",error:e.message}; }
+    }
+    renderOverview(box,job);
+    if(job.status==="running"||job.status==="cancelling"||options){
+      overviewTimer=setTimeout(function(){ void requestStatus("/ai/overview"); },1500);
+    }
+  }
+
+  mask.addEventListener("click",function(event){ if(event.target===mask) closeOverview(); });
+  box.addEventListener("click",async function(event){
+    const button=event.target.closest("[data-overview]");
+    if(!button) return;
+    const action=button.dataset.overview;
+    if(action==="close"){ closeOverview(); return; }
+    if(action==="settings"){ closeOverview(); await openAiDialog(); return; }
+    if(action==="download"){ if(job.report) downloadOverview(job); return; }
+    if(busy) return;
+    busy=true;
+    button.disabled=true;
+    try{
+      if(action==="cancel"){
+        await requestStatus("/ai/overview/cancel",{method:"POST"});
+        return;
+      }
+      if(!AI_STATUS.enabled||!AI_STATUS.provider||!AI_STATUS.model){
+        toast("请先在「AI 设置」中启用 AI 并保存 Provider 和 Model。","err");
+        return;
+      }
+      const response=await dashboardFetch("/ai/overview/plan");
+      if(overviewMask!==mask) return;
+      if(!response.ok) throw new Error(response.status===404?"请重启 DSH 后再分析。":"无法读取分析计划。");
+      const plan=await response.json();
+      if(!plan.records||plan.version!==recordsVersion){
+        throw new Error("聊天记录已更新，请刷新页面后重试。");
+      }
+      if(!confirm("将向 "+plan.provider+" / "+plan.model+" 发送全部 "+plan.records.toLocaleString()
+        +" 条记录的消息正文、发送方、时间和类型。预计 "+plan.totalCalls+" 次模型调用，会消耗上游额度。继续？")) return;
+      await requestStatus("/ai/overview",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({recordsVersion:plan.version,provider:plan.provider,model:plan.model}),
+      });
+    }catch(e){ toast(e.message,"err"); }
+    finally{ busy=false; button.disabled=false; }
+  });
+  void requestStatus("/ai/overview");
+}
+$("overviewBtn").addEventListener("click",openOverview);
 
 /* ---------- 统计图表（P2.1，零依赖手写 SVG） ---------- */
 const VIEW_STATE={ current:"chat" };
