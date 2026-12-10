@@ -123,3 +123,29 @@ test('斜线日期参与时间范围筛选和每日图表', () => {
   })()`)
   assert.deepEqual(JSON.parse(result), { visible: 2, byDate: [{ date: '2026-12-10', count: 2 }, { date: '2026-12-11', count: 1 }] })
 })
+
+test('敏感词筛选保留命中会话里的上下文，排除其它会话和仅附件命中', () => {
+  const run = dashboard()
+  const result = run(`(() => {
+    DATA = [
+      { consumerId: 'hit', content: '咨询退款', time: '2026-12-10T10:00:00+08:00' },
+      { consumerId: 'hit', content: '我来处理', time: '2026-12-10T10:05:00+08:00' },
+      { consumerId: 'other', content: '查询物流', file: 'https://example.test/退款', time: '2026-12-10T10:00:00+08:00' },
+    ];
+    SENSITIVE = ['退款'];
+    state.sensitiveOnly = true;
+    const focused = getVisibleSessions();
+    const all = getVisibleSessions({sensitiveOnly:false});
+    return JSON.stringify({ focused, all: all.length, highlighted: hlAll('咨询退款', '退款') });
+  })()`)
+  const { focused, all, highlighted } = JSON.parse(result)
+  assert.equal(focused.length, 1)
+  assert.deepEqual(focused[0].visibleMsgs.map((record) => record.content), ['咨询退款', '我来处理'])
+  assert.equal(all, 2)
+  assert.equal(highlighted, '咨询<mark class="hit">退款</mark>')
+})
+
+test('在消息原文上命中敏感词后进行 HTML 转义', () => {
+  const run = dashboard()
+  assert.equal(run(`SENSITIVE = ['R&D']; hlAll('R&D、其它', '')`), '<mark class="hit">R&amp;D</mark>、其它')
+})

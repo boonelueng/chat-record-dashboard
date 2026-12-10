@@ -43,6 +43,8 @@ header.top h1 .dot{color:var(--primary)}
 .filters input,.filters select{width:100%;border:1px solid var(--border);border-radius:9px;padding:9px 10px;font-size:13px;background:#fff;color:var(--text);outline:none;transition:.15s}
 .filters input:focus,.filters select:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(79,70,229,.12)}
 .filters .actions{display:flex;gap:8px;flex:0 0 auto}
+.filters .sensitive-filter{display:inline-flex;align-items:center;gap:5px}
+.filters .sensitive-filter input{width:auto;margin:0}
 .quick{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px;padding-top:14px;border-top:1px dashed var(--border)}
 .quick .q-label{font-size:12px;color:var(--muted);margin-right:2px}
 .q-btn{border:1px solid var(--border);background:#f8fafc;border-radius:999px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--muted)}
@@ -247,6 +249,7 @@ header.top h1 .dot{color:var(--primary)}
       <button class="q-btn" data-range="month">本月</button>
       <button class="q-btn" data-range="lastmonth">上月</button>
       <button class="q-btn" data-range="all">全部</button>
+      <label class="sensitive-filter"><input type="checkbox" id="fSensitiveOnly" disabled> 只看敏感词命中会话</label>
       <span class="hint">以系统当天日期为基准，可与上方自定义日期组合</span>
     </div>
   </section>
@@ -282,7 +285,7 @@ let annSaving = false;
 let recordsSaving = false;
 let sessionCache = null;
 let restoring = false;
-const state = { consumerId:"", from:"", to:"", sender:"", keyword:"", type:"", kind:"", annTag:"", gap:30, sessionId:"", limit:200 };
+const state = { consumerId:"", from:"", to:"", sender:"", keyword:"", type:"", kind:"", annTag:"", sensitiveOnly:false, gap:30, sessionId:"", limit:200 };
 
 function $(id){ return document.getElementById(id); }
 function dashboardFetch(path, options={}){
@@ -291,11 +294,9 @@ function dashboardFetch(path, options={}){
   return fetch(API_BASE+path,{...options,headers});
 }
 function esc(s){ return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
-function hl(text,kw){ const t=esc(text); if(!kw) return t; const k=esc(kw); return k?t.split(k).join("<mark>"+k+"</mark>"):t; }
-/**
- * 高亮：先按关键词（黄色），再叠加敏感词（红色）。
- * 关键词用 <mark>，敏感词用 <mark class="hit">，避免重复包裹已高亮的片段。
- */
+function hl(text,kw){
+  return kw?text.split(kw).map(esc).join("<mark>"+esc(kw)+"</mark>"):esc(text);
+}
 let _sensCompiled=null, _sensCompiledOf="";
 function sensitiveCompiled(){
   const key=SENSITIVE.join("\u0002");
@@ -303,21 +304,26 @@ function sensitiveCompiled(){
   return _sensCompiled;
 }
 function hlAll(text, kw){
-  let t=hl(text, kw);
-  const compiled=sensitiveCompiled();
-  if(!compiled.length) return t;
-  // 逐个词替换，跳过已处于 <mark> 内的文本：用占位符保护已有标记
-  const marks=[];
-  t=t.replace(/<mark[^>]*>[\s\S]*?<\/mark>/g, function(m){ marks.push(m); return "\u0000"+(marks.length-1)+"\u0000"; });
-  compiled.forEach(function(item){
-    const src=item.word.replace(/[.*+?^${}()|[\]\\]/g,"\\$&").replace(/\\\*/g,"[\\s\\S]*?");
-    try{
-      t=t.replace(new RegExp("("+src+")","gi"), function(m){ return '<mark class="hit">'+m+"</mark>"; });
-    }catch(e){}
+  const matches=[];
+  sensitiveCompiled().forEach(function(item){
+    item.re.lastIndex=0;
+    for(const match of text.matchAll(item.re)){
+      matches.push([match.index,match.index+match[0].length]);
+    }
   });
-  // 恢复被保护的标记，并把敏感标记外的内容原样放回
-  t=t.replace(/\u0000(\d+)\u0000/g, function(_,i){ return marks[Number(i)]||""; });
-  return t;
+  matches.sort(function(a,b){ return a[0]-b[0]; });
+  const ranges=[];
+  for(const [start,end] of matches){
+    const last=ranges.at(-1);
+    if(last&&start<=last[1]) last[1]=Math.max(last[1],end);
+    else ranges.push([start,end]);
+  }
+  let html="", offset=0;
+  for(const [start,end] of ranges){
+    html+=hl(text.slice(offset,start),kw)+'<mark class="hit">'+esc(text.slice(start,end))+'</mark>';
+    offset=end;
+  }
+  return html+hl(text.slice(offset),kw);
 }
 function toast(msg,kind){
   const d=document.createElement("div"); d.className="toast "+(kind||""); d.textContent=msg; $("toastWrap").appendChild(d);
@@ -610,11 +616,15 @@ function filterSessions(sessions){
     return true;
   });
 }
-function getVisibleSessions(){
+function getVisibleSessions({sensitiveOnly=state.sensitiveOnly}={}){
   const matched=new Set(getFiltered());
+  const compiled=sensitiveOnly?sensitiveCompiled():[];
   return filterSessions(getAllSessions()).flatMap(function(s){
     const visibleMsgs=s.msgs.filter(function(r){ return matched.has(r); });
-    return visibleMsgs.length?[{...s,visibleMsgs:visibleMsgs}]:[];
+    if(!visibleMsgs.length||compiled.length&&!visibleMsgs.some(function(r){
+      return matchSensitive(timelineText(r),compiled).length>0;
+    })) return [];
+    return [{...s,visibleMsgs:visibleMsgs}];
   });
 }
 function renderConsumerList(){
@@ -664,6 +674,11 @@ function mediaHtml(r){
     return '<div class="media"><a href="'+esc(url.href)+'" target="_blank" rel="noopener noreferrer">打开外部附件 ↗</a></div>';
   }catch{ return ""; }
 }
+function timelineText(r, media){
+  const content=r.content||"";
+  if(r.type==="消息卡片"&&content.trimStart().startsWith("{")&&(media??mediaHtml(r))) return "";
+  return content.trim()?content:"";
+}
 function renderTimeline(){
   const allSessions=getVisibleSessions();
   const sessions=state.sessionId?allSessions.filter(function(s){return s.id===state.sessionId;}):allSessions;
@@ -687,9 +702,8 @@ function renderTimeline(){
       const isSystem=!isBuyer&&(/助手|系统/.test(r.sender||"")||r.type==="消息卡片");
       const role=isBuyer?"buyer":(isSystem?"system":"seller");
       const avatarText=isBuyer?"买":(isSystem?"系":"客");
-      let body="", content=(r.content||"").trim(), media=mediaHtml(r);
-      const isJsonCard=r.type==="消息卡片"&&/^\{/.test(content);
-      if(content&&!(isJsonCard&&media)) body+='<div class="content-text">'+hlAll(r.content,state.keyword.trim())+'</div>';
+      const media=mediaHtml(r), content=timelineText(r,media);
+      let body=content?'<div class="content-text">'+hlAll(content,state.keyword.trim())+'</div>':"";
       body+=media;
       if(!body) body='<div class="content-text" style="opacity:.6">（无文本内容）</div>';
       const cls=r.type==="消息卡片"?"msg-card":(r.type==="文件"||r.type==="图片"?"file":"");
@@ -755,7 +769,19 @@ function openAnnPop(key,anchor,ev){
   });
 }
 document.addEventListener("click",function(ev){ if(annPop&&!annPop.contains(ev.target)&&!ev.target.closest(".ann-btn")) closeAnnPop(); });
-function renderAll(){ state.sessionId=""; renderStats(); renderFilterOptions(); renderConsumerList(); renderTimeline(); if(VIEW_STATE.current==="chart") renderCharts(); }
+function renderAll(){
+  state.sessionId="";
+  const toggle=$("fSensitiveOnly");
+  toggle.disabled=!sensitiveCompiled().length;
+  toggle.checked=state.sensitiveOnly&&!toggle.disabled;
+  renderStats(); renderFilterOptions(); renderConsumerList(); renderTimeline();
+  if(VIEW_STATE.current==="chart") renderCharts();
+}
+$("fSensitiveOnly").addEventListener("change",function(){
+  state.sensitiveOnly=this.checked;
+  state.limit=200;
+  renderAll();
+});
 
 function refreshFilter(k){ return function(){ state[k]=this.value; state.limit=200; state.sessionId=""; if(k==="from"||k==="to") clearQuickActive(); renderConsumerList(); renderTimeline(); if(VIEW_STATE.current==="chart") renderCharts(); }; }
 ["fConsumer","fFrom","fTo","fSender","fKeyword","fType","fKind","fAnnTag"].forEach(function(id){
@@ -767,8 +793,8 @@ $("fGap").addEventListener("input",onGapChange);
 $("fGap").addEventListener("change",onGapChange);
 $("clearBtn").addEventListener("click",function(){
   ["fConsumer","fFrom","fTo","fSender","fKeyword","fType","fKind","fAnnTag"].forEach(function(id){$(id).value="";});
-  state.consumerId="";state.from="";state.to="";state.sender="";state.keyword="";state.type="";state.kind="";state.annTag="";state.sessionId="";state.limit=200;
-  clearQuickActive(); renderConsumerList(); renderTimeline();
+  state.consumerId="";state.from="";state.to="";state.sender="";state.keyword="";state.type="";state.kind="";state.annTag="";state.sensitiveOnly=false;state.limit=200;
+  clearQuickActive(); renderAll();
 });
 function clearQuickActive(){ Array.prototype.forEach.call(document.querySelectorAll(".q-btn"),function(b){b.classList.remove("active");}); }
 function pad(n){ return String(n).padStart(2,"0"); }
@@ -936,7 +962,7 @@ const EXPORT_COLUMNS=[
 const EXPORT_STATE={ scope:"filtered", format:"csv", fields:null, sessionNo:false, annTags:false };
 
 /** 收集导出范围内的记录（保持会话内时间顺序） */
-function collectExportRows(scope){
+function collectExportRows(scope, options){
   if(scope==="all"){
     const rows=DATA.slice().sort(function(a,b){ return String(a.time).localeCompare(String(b.time)); });
     if(!EXPORT_STATE.sessionNo) return rows;
@@ -946,7 +972,7 @@ function collectExportRows(scope){
     });
     return rows.map(function(r){ return {...r,__sess:sessionIds.get(r)}; });
   }
-  const allSessions=getVisibleSessions();
+  const allSessions=getVisibleSessions(options);
   const sessions=state.sessionId
     ? allSessions.filter(function(s){ return s.id===state.sessionId; })
     : allSessions;
@@ -1119,7 +1145,7 @@ function closeSensitiveDialog(){
 function renderSensitiveDialog(){
   const st=SENS_STATE; if(!st.box) return;
   const compiled=compileSensitive(st.draft);
-  const rows=collectExportRows("filtered");
+  const rows=collectExportRows("filtered",{sensitiveOnly:false});
   const stat=countSensitive(rows, compiled);
   const hits=Array.from(stat.byWord.entries()).filter(function(e){return e[1]>0;}).sort(function(a,b){return b[1]-a[1];});
 
@@ -1133,7 +1159,7 @@ function renderSensitiveDialog(){
     +'<div class="imp-body">'
     +'<div class="imp-sec"><h4>词表 <span class="imp-n">（当前 '+st.draft.length+' 个）</span></h4>'
       +'<textarea id="sensInput" style="width:100%;box-sizing:border-box;min-height:150px;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font-size:13px;font-family:inherit;resize:vertical;background:#fff;color:var(--text);line-height:1.7" placeholder="退款\n投诉\n辱骂\n假货*">'+esc(st.draft.join("\n"))+'</textarea>'
-      +'<div class="exp-note">保存后立即生效：时间线中命中的词会以红色高亮显示。</div>'
+      +'<div class="exp-note">保存后自动只显示正文命中的会话，敏感词以红色高亮。</div>'
     +'</div>'
     +'<div class="imp-sec"><h4>命中统计 <span class="imp-n">— 基于当前筛选结果（'+rows.length.toLocaleString()+' 条消息）</span></h4>'
       +'<div class="exp-sum">命中 <b>'+stat.totalHits+'</b> 次，涉及 <b>'+stat.totalMsgs+'</b> 条消息，<b>'+hits.length+'</b> 个不同词</div>'
@@ -1157,8 +1183,10 @@ function renderSensitiveDialog(){
       const words=st.draft.slice();
       if(await saveSensitive(words)){
         closeSensitiveDialog();
-        renderStats(); renderConsumerList(); renderTimeline();
-        toast("敏感词已保存（"+words.length+" 个），命中高亮已生效。","ok");
+        state.sensitiveOnly=sensitiveCompiled().length>0;
+        state.limit=200;
+        renderAll();
+        toast(state.sensitiveOnly?"已保存词表，正在显示敏感词命中会话。":"已保存词表，敏感词筛选已关闭。","ok");
       }
     });
   });
@@ -1719,7 +1747,7 @@ function compileSensitive(words){
   const seen=new Set(), out=[];
   words.forEach(function(raw){
     const word=String(raw==null?"":raw).trim();
-    if(!word||seen.has(word)) return;
+    if(!word||/^\*+$/.test(word)||seen.has(word)) return;
     seen.add(word);
     // 转义正则元字符，再把转义后的 \* 还原为通配符
     const pattern=word.replace(/[.*+?^${}()|[\]\\]/g,"\\$&").replace(/\\\*/g,"[\\s\\S]*?");
@@ -1855,7 +1883,11 @@ function csvSafe(v){
 }
 // </parse-core>
 
-(async function init(){ await Promise.all([fetchRecords(),fetchAnnotations(),fetchSensitive(),fetchAiStatus()]); renderAll(); })();
+(async function init(){
+  await Promise.all([fetchRecords(),fetchAnnotations(),fetchSensitive(),fetchAiStatus()]);
+  state.sensitiveOnly=sensitiveCompiled().length>0;
+  renderAll();
+})();
 </script>
 </body>
 </html>
