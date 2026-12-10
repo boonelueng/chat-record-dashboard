@@ -1,0 +1,45 @@
+{
+  "name": "@local/dsh-chat-inspector",
+  "version": "1.0.0",
+  "description": "聊天记录检查仪表盘：从侧边栏启动，导入 CSV/JSON 聊天记录，按会话分组、筛选并查看时间线。数据持久化到本机文件。",
+  "displayName": "聊天记录检查仪表盘",
+  "type": "module",
+  "main": "lib/index.js",
+  "scripts": {
+    "test": "node --test tests/parse.test.mjs tests/chart.test.mjs tests/ai.test.mjs"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "lib",
+    "public",
+    "tests",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.18.1"
+  }
+}
