@@ -17,8 +17,10 @@ test('消息渲染：多行内容压成单行', () => {
   assert.ok(line.includes('a b c'))
 })
 
-test('消息渲染：空内容但有附件时显示附件', () => {
-  assert.ok(renderMessage({ sender: 'A', content: '', file: 'http://x/1.png' }, 0).includes('[附件]'))
+test('消息渲染：空正文使用附件占位符，不发送附件地址', () => {
+  const rendered = renderMessage({ sender: 'A', content: '', file: 'https://example.test/attachment' }, 0)
+  assert.ok(rendered.includes('[附件]'))
+  assert.ok(!rendered.includes('https://example.test'))
 })
 
 test('消息渲染：超长内容被截断并加省略号', () => {
@@ -92,15 +94,20 @@ function makeMockLlm(overrides = {}) {
   }
 }
 
-function setup({ llm = makeMockLlm(), settings, body } = {}) {
+const annotationKey = encodeURIComponent(buildRecordSig(records[0]))
+
+function setup({ llm = makeMockLlm(), settings, body, writeError } = {}) {
   let written = null
   const deps = {
     sendJson: (res, status, value) => { res._out = { status, value } },
-    readJson: async () => body ?? { mode: 'summary', sigs: records.map(buildRecordSig), key: 'k1' },
+    readJson: async () => body ?? { mode: 'summary', sigs: records.map(buildRecordSig), key: annotationKey },
     sameOrigin: () => true,
     readRecords: () => records,
     readAnnotations: () => ({}),
-    writeAnnotations: (m) => { written = m },
+    writeAnnotations: (map) => {
+      if (writeError) throw writeError
+      written = map
+    },
     readSettings: () => settings ?? { ai: { enabled: true, provider: 'mock', model: 'mock-model', maxTokens: 500 } },
     PREFIX: '/dsh-chat-inspector',
   }
@@ -123,7 +130,15 @@ test('analyze：正常返回结构化结果、usage 与写入标注', async () =
   assert.equal(res._out.status, 200)
   assert.equal(res._out.value.result.intent, '退款')
   assert.equal(res._out.value.usage.outputTokens, 20)
-  assert.ok(getWritten().k1.ai, '应写入 annotations.ai')
+  assert.equal(res._out.value.saved, true)
+  assert.ok(getWritten()[annotationKey].ai, '应写入 annotations.ai')
+})
+
+test('analyze：写盘失败时保留模型结果并标记未保存', async () => {
+  const { handler } = setup({ writeError: new Error('disk full') })
+  const { res } = await callPost(handler)
+  assert.equal(res._out.value.saved, false)
+  assert.equal(res._out.value.result.intent, '退款')
 })
 
 test('analyze：请求体形状正确（provider/model/system/messages 文本块）', async () => {

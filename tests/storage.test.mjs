@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { apply } from '../lib/index.js'
+
+const record = { consumerId: 'demo', sender: 'buyer', content: 'hello', time: '2026-12-10T10:00:00+08:00' }
+const prefix = '/dsh-chat-inspector'
+
+async function withDashboard(t) {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-dashboard-test-'))
+  const oldHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  t.after(async () => {
+    if (oldHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = oldHome
+    await rm(home, { recursive: true, force: true })
+  })
+
+  let handle
+  apply({
+    inject(_services, register) {
+      register({ webServer: { register: (route) => { handle = route.handler } }, effect() {} })
+    },
+  })
+
+  const server = createServer(handle)
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  const origin = `http://127.0.0.1:${server.address().port}`
+  return {
+    data: (name) => join(home, 'dsh-chat-inspector', name),
+    read: (name, init = { headers: { 'Sec-Fetch-Site': 'same-origin' } }) =>
+      fetch(origin + prefix + '/' + name, init),
+    write: (name, value) => fetch(origin + prefix + '/' + name, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify(value),
+    }),
+  }
+}
+
+test('数据读取限制在本机同源页面，敏感响应禁止缓存', async (t) => {
+  const app = await withDashboard(t)
+  assert.equal((await app.read('health', {})).status, 200)
+  assert.equal((await app.read('records', {})).status, 403)
+  const response = await app.read('records')
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.equal(response.headers.get('cross-origin-resource-policy'), 'same-origin')
+})
+
+test('全量写入需要当前版本，旧窗口无法覆盖空库和新库', async (t) => {
+  const app = await withDashboard(t)
+  const { version: empty } = await (await app.read('records')).json()
+  assert.equal((await app.write('records', { records: [record] })).status, 409)
+  const inserted = await app.write('records', { records: [record], baseVersion: empty })
+  assert.equal(inserted.status, 200)
+  assert.equal((await app.write('records', { records: [], baseVersion: empty })).status, 409)
+  const { version: first } = await inserted.json()
+  const cleared = await app.write('records', { records: [], baseVersion: first })
+  assert.equal(cleared.status, 200)
+  assert.equal((await app.write('records', { records: [record], baseVersion: first })).status, 409)
+  assert.equal((await app.write('annotations', { annotations: { message: { tags: ['review'] } } })).status, 409)
+})
+
+test('损坏的主文件拒绝普通写入，仍可恢复经过确认的备份', async (t) => {
+  const app = await withDashboard(t)
+  const { version } = await (await app.read('records')).json()
+  const first = await app.write('records', { records: [record], baseVersion: version })
+  const saved = await first.json()
+  await app.write('records', { records: [{ ...record, content: 'new' }], baseVersion: saved.version })
+  await writeFile(app.data('records.json'), '{broken')
+  assert.equal((await app.read('records')).status, 500)
+  assert.equal((await app.write('records', { records: [], baseVersion: saved.version })).status, 500)
+  const { backups } = await (await app.read('backups')).json()
+  const [target] = backups
+  assert.equal((await app.write('restore', target)).status, 200)
+  assert.deepEqual((await (await app.read('records')).json()).records, [record])
+  assert.equal((await app.write('restore', target)).status, 409)
+})
+
+test('备份轮转失败时保留可读的主文件', async (t) => {
+  const app = await withDashboard(t)
+  const { version } = await (await app.read('records')).json()
+  const first = await app.write('records', { records: [record], baseVersion: version })
+  const saved = await first.json()
+  await writeFile(app.data('records.json.bak-2'), JSON.stringify([record]))
+  await mkdir(app.data('records.json.bak-3'))
+  await writeFile(app.data('records.json.bak-3/block'), 'blocked')
+  assert.equal((await app.write('records', { records: [], baseVersion: saved.version })).status, 500)
+  assert.deepEqual(JSON.parse(await readFile(app.data('records.json'), 'utf8')), [record])
+})

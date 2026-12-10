@@ -6,7 +6,7 @@
   "type": "module",
   "main": "lib/index.js",
   "scripts": {
-    "test": "node --test tests/parse.test.mjs tests/chart.test.mjs tests/ai.test.mjs"
+    "test": "node --test"
   },
   "exports": {
     ".": "./lib/index.js",

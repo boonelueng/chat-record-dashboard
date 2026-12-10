@@ -207,13 +207,13 @@ header.top h1 .dot{color:var(--primary)}
   <header class="top">
     <h1><span class="dot">●</span> 聊天记录检查仪表盘</h1>
     <div class="source-bar">
-      <span class="src-badge" id="srcBadge">本机文件 · 0 条</span>
-      <button class="btn primary" id="importBtn">＋ 追加导入表格</button>
+      <span class="src-badge" id="srcBadge" role="status">正在读取本机数据…</span>
+      <button class="btn primary" id="importBtn" disabled>＋ 追加导入表格</button>
       <button class="btn" id="exportBtn" title="导出当前数据为 CSV / JSON">⭳ 导出</button>
       <button class="btn" id="sensBtn" title="管理敏感词并查看命中统计">⚠ 敏感词</button>
       <button class="btn" id="aiBtn" title="AI 分析与模型设置">✦ AI</button>
-      <button class="btn" id="restoreBtn" title="从自动备份恢复记录">↺ 从备份恢复</button>
-      <button class="btn danger" id="clearDataBtn">恢复为空白数据</button>
+      <button class="btn" id="restoreBtn" title="从自动备份恢复聊天记录或质检标注">↺ 从备份恢复</button>
+      <button class="btn danger" id="clearDataBtn" disabled>恢复为空白数据</button>
       <input type="file" id="fileInput" accept=".csv,.json,text/csv,application/json" class="hidden">
     </div>
   </header>
@@ -275,7 +275,10 @@ let AI_RUNNING = false;  // 防止重复点击
 let recordsVersion = ""; // 服务端 records 版本，用于乐观并发校验
 let annVersion = "";     // 服务端 annotations 版本
 let annSaving = false;
-let lastCleared = null;
+let recordsSaving = false;
+let sessionCache = null;
+let restoring = false;
+const unsavedAi = new Map();
 const state = { consumerId:"", from:"", to:"", sender:"", keyword:"", type:"", kind:"", annTag:"", gap:30, sessionId:"", limit:200 };
 
 function $(id){ return document.getElementById(id); }
@@ -312,67 +315,94 @@ function toast(msg,kind){
   const d=document.createElement("div"); d.className="toast "+(kind||""); d.textContent=msg; $("toastWrap").appendChild(d);
   setTimeout(function(){ d.style.transition="opacity .3s"; d.style.opacity="0"; setTimeout(function(){ d.remove(); },300); },3600);
 }
-function loadRecords(){ return DATA.slice(); }
+function updateStorageControls(){
+  const busy=recordsSaving||restoring;
+  $("importBtn").disabled=!recordsVersion||busy;
+  $("clearDataBtn").disabled=!recordsVersion||!annVersion||busy||annSaving||AI_RUNNING;
+  $("restoreBtn").disabled=busy||annSaving||AI_RUNNING;
+}
 async function fetchRecords(){
   try{
     const res=await fetch(API_BASE+"/records",{headers:{"Accept":"application/json"}});
-    if(!res.ok){ DATA=[]; recordsVersion=""; return; }
     const payload=await res.json();
-    DATA=Array.isArray(payload.records)?payload.records:[];
-    recordsVersion=typeof payload.version==="string"?payload.version:"";
-  }catch(e){ DATA=[]; recordsVersion=""; }
+    if(!res.ok||!Array.isArray(payload.records)||!payload.version){
+      throw new Error(payload.error||("HTTP "+res.status));
+    }
+    DATA=payload.records;
+    recordsVersion=payload.version;
+    return true;
+  }catch(e){
+    recordsVersion="";
+    toast("聊天记录加载失败，已暂停写入。"+e.message,"err");
+    return false;
+  }finally{ updateStorageControls(); }
 }
-async function saveRecords(opts){
-  const allowShrink=!!(opts&&opts.allowShrink);
+async function saveRecords(records, opts){
+  if(!recordsVersion||recordsSaving||restoring) return false;
+  recordsSaving=true;
+  updateStorageControls();
   try{
     const res=await fetch(API_BASE+"/records",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({records:DATA,baseVersion:recordsVersion,allowShrink:allowShrink}),
+      body:JSON.stringify({records:records,baseVersion:recordsVersion,allowShrink:!!opts?.allowShrink}),
     });
     const payload=await res.json();
-    if(res.status===409){
-      if(payload.code==="shrink-refused"){
-        const ok=confirm("本次保存会把记录从 "+payload.currentCount.toLocaleString()+" 条减少到 "+payload.nextCount.toLocaleString()+" 条。\n\n这通常是加载不完整导致的，确定要继续吗？");
-        if(!ok) return false;
-        return saveRecords({allowShrink:true});
-      }
-      toast("数据已被其它窗口更新，请刷新页面后再保存。","err");
+    if(res.status===409&&payload.code==="version-mismatch"){
+      recordsVersion="";
+      renderStats();
+      toast("聊天记录已被其它窗口更新，请刷新页面后再保存。","err");
       return false;
     }
-    if(!res.ok||!payload.ok) throw new Error(payload.error||("HTTP "+res.status));
-    if(typeof payload.version==="string") recordsVersion=payload.version;
+    if(!res.ok||!payload.ok||!payload.version) throw new Error(payload.error||("HTTP "+res.status));
+    DATA=records;
+    recordsVersion=payload.version;
     return true;
-  }catch(e){ toast("保存失败："+(e&&e.message?e.message:String(e)),"err"); return false; }
+  }catch(e){
+    toast("聊天记录保存失败："+e.message,"err");
+    return false;
+  }finally{ recordsSaving=false; updateStorageControls(); }
 }
 async function fetchAnnotations(){
   try{
     const res=await fetch(API_BASE+"/annotations",{headers:{"Accept":"application/json"}});
-    if(!res.ok){ ANN={}; annVersion=""; return; }
     const payload=await res.json();
-    ANN=(payload.annotations&&typeof payload.annotations==="object"&&!Array.isArray(payload.annotations))?payload.annotations:{};
-    annVersion=typeof payload.version==="string"?payload.version:"";
-  }catch(e){ ANN={}; annVersion=""; }
+    if(!res.ok||!payload.annotations||!payload.version){
+      throw new Error(payload.error||("HTTP "+res.status));
+    }
+    ANN=payload.annotations;
+    annVersion=payload.version;
+    return true;
+  }catch(e){
+    annVersion="";
+    toast("质检标注加载失败，已暂停写入。"+e.message,"err");
+    return false;
+  }finally{ updateStorageControls(); }
 }
-async function saveAnnotations(){
-  if(annSaving) return false;
+async function saveAnnotations(next){
+  if(!annVersion||annSaving||restoring) return false;
   annSaving=true;
+  updateStorageControls();
   try{
     const res=await fetch(API_BASE+"/annotations",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({annotations:ANN,baseVersion:annVersion}),
+      body:JSON.stringify({annotations:next,baseVersion:annVersion}),
     });
     const payload=await res.json();
     if(res.status===409){
+      annVersion="";
       toast("标注已被其它窗口更新，请刷新页面后再试。","err");
       return false;
     }
-    if(!res.ok||!payload.ok) throw new Error(payload.error||("HTTP "+res.status));
-    if(typeof payload.version==="string") annVersion=payload.version;
+    if(!res.ok||!payload.ok||!payload.version) throw new Error(payload.error||("HTTP "+res.status));
+    ANN=next;
+    annVersion=payload.version;
     return true;
-  }catch(e){ toast("标注保存失败："+(e&&e.message?e.message:String(e)),"err"); return false; }
-  finally{ annSaving=false; }
+  }catch(e){
+    toast("标注保存失败："+e.message,"err");
+    return false;
+  }finally{ annSaving=false; updateStorageControls(); }
 }
 // 标注键：sig 编码成安全字符串（sig 含 \u0001 控制字符，不宜直接进 HTML 属性）
 function annKey(r){ return encodeURIComponent(sig(r)); }
@@ -435,7 +465,8 @@ async function fetchAiStatus(){
 function aiResultHtml(s){
   if(!s.msgs.length) return "";
   const a=annOf(s.msgs[0]);
-  const ai=a&&a.ai;
+  const pending=unsavedAi.get(annKey(s.msgs[0]));
+  const ai=pending||(a&&a.ai);
   if(!ai) return "";
   const r=ai.result||{};
   const parts=[];
@@ -452,33 +483,48 @@ function aiResultHtml(s){
   }
   if(!parts.length && r.raw) parts.push('原始输出：'+esc(String(r.raw).slice(0,300)));
   if(!parts.length) parts.push('（无结构化结果）');
-  return '<div class="ai-card"><div class="ai-head">✦ AI '+(ai.mode==="qc"?"质检":"总结")+' <span class="ai-meta">'+esc(ai.model||"")+(typeof ai.elapsedMs==="number"?" · "+(ai.elapsedMs/1000).toFixed(1)+"s":"")+'</span></div>'
+  return '<div class="ai-card"><div class="ai-head">✦ AI '+(ai.mode==="qc"?"质检":"总结")+' <span class="ai-meta">'+esc(ai.model||"")+(pending?" · 未保存":"")+(typeof ai.elapsedMs==="number"?" · "+(ai.elapsedMs/1000).toFixed(1)+"s":"")+'</span></div>'
     +'<div class="ai-body">'+parts.join(" · ")+'</div></div>';
 }
 /** 对一个会话运行 AI 分析 */
 async function runSessionAi(sessionId, mode){
   if(AI_RUNNING){ toast("上一次分析还在进行中，请稍候。","err"); return; }
+  if(!recordsVersion||!annVersion||annSaving||recordsSaving||restoring){
+    toast("当前无法保存 AI 结果，请待本机数据加载或保存完成后再试。","err");
+    return;
+  }
   if(!AI_STATUS.enabled){ toast("AI 分析未启用，请先在「✦ AI」设置中打开。","err"); return; }
   if(!AI_STATUS.model){ toast("尚未选择模型，请先在「✦ AI」设置中选择。","err"); return; }
-  const allSessions=filterSessions(buildSessions(getFiltered()));
+  const allSessions=getVisibleSessions();
   const sess=allSessions.find(function(x){ return x.id===sessionId; });
   if(!sess||!sess.msgs.length){ toast("找不到该会话。","err"); return; }
+  if(sess.visibleMsgs.length<sess.msgs.length&&!confirm(
+    "将对完整会话进行 AI 分析，包括 "+(sess.msgs.length-sess.visibleMsgs.length)+" 条被筛选隐藏的消息。继续？"
+  )) return;
   const sigs=sess.msgs.map(function(r){ return sig(r); });
+  const key=annKey(sess.msgs[0]);
   AI_RUNNING=true;
+  updateStorageControls();
   try{
     const res=await fetch(API_BASE+"/ai/analyze",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({mode:mode||"summary", sigs:sigs, key:annKey(sess.msgs[0])}),
+      body:JSON.stringify({mode:mode||"summary", sigs:sigs, key:key}),
     });
     const p=await res.json();
     if(!res.ok||!p.ok) throw new Error(p.error||("HTTP "+res.status));
-    await fetchAnnotations();
+    if(p.saved){
+      unsavedAi.delete(key);
+      const reloaded=await fetchAnnotations();
+      toast(reloaded?"AI 结果已保存。":"AI 结果已保存，刷新后可重新读取。",reloaded?"ok":"err");
+    }else{
+      unsavedAi.set(key,{...p,result:p.result||{raw:p.raw}});
+      toast("AI 已返回结果，但本机保存失败。","err");
+    }
     renderConsumerList(); renderTimeline();
-    toast("AI "+(p.mode==="qc"?"质检":"总结")+"完成（"+(p.elapsedMs/1000).toFixed(1)+"s）","ok");
   }catch(e){
     toast("AI 分析失败："+(e&&e.message?e.message:String(e)),"err");
-  }finally{ AI_RUNNING=false; }
+  }finally{ AI_RUNNING=false; updateStorageControls(); }
 }
 function annOf(r){ return ANN[annKey(r)]||null; }
 // 一个会话的标签并集（消息级标注聚合）
@@ -505,7 +551,15 @@ function buildConsumers(){
   });
   return Array.from(map.values()).sort(function(a,b){ return String(b.max).localeCompare(String(a.max)); });
 }
-function parseTime(s){ const t=Date.parse(String(s||"").replace(/-/g,"/")); return isNaN(t)?null:t; }
+function parseTime(value){
+  const text=String(value||"").trim();
+  if(!text) return null;
+  const iso=Date.parse(text);
+  if(Number.isFinite(iso)) return iso;
+  if(!/^\d{4}-\d{1,2}-\d{1,2}(?:\s|$)/.test(text)) return null;
+  const legacy=Date.parse(text.replace(/-/g,"/"));
+  return Number.isFinite(legacy)?legacy:null;
+}
 function isBroadcast(r){ return /^hy-/i.test(r.sender||"") && r.type==="消息卡片"; }
 // 按消费者分组、组内按时间升序，相邻间隔超过 gap 分钟则切一个新会话
 function buildSessions(rows){
@@ -514,27 +568,33 @@ function buildSessions(rows){
   rows.forEach(function(r){ if(!r.consumerId) return; if(!byCid.has(r.consumerId))byCid.set(r.consumerId,[]); byCid.get(r.consumerId).push(r); });
   const out=[];
   byCid.forEach(function(msgs,cid){
-    // 用原始序号做稳定排序的兜底，避免同一秒消息顺序被打乱
-    msgs.forEach(function(r,i){ r.__i=i; });
-    msgs.sort(function(a,b){ const ta=parseTime(a.time)||0,tb=parseTime(b.time)||0; return ta!==tb?ta-tb:(a.__i-b.__i); });
+    // Array.sort preserves import order for messages with the same timestamp.
+    const sorted=msgs.map(function(r){ return {record:r,time:parseTime(r.time)}; })
+      .sort(function(a,b){ return (a.time??-Infinity)-(b.time??-Infinity); });
     let cur=null, lastT=null;
-    msgs.forEach(function(r){
-      const t=parseTime(r.time);
+    sorted.forEach(function(entry){
+      const {record:r,time:t}=entry;
       if(!cur||t==null||lastT==null||(t-lastT)>gapMs){
-        cur={id:cid+"#"+out.length,consumerId:cid,account:r.account||"",msgs:[],start:r.time,end:r.time,broadcast:false};
+        cur={consumerId:cid,account:r.account||"",msgs:[],start:r.time,end:r.time,startTime:t,broadcast:false};
         out.push(cur);
       }
       cur.msgs.push(r); cur.end=r.time;
-      if(t!=null) lastT=t;
+      lastT=t;
       if(isBroadcast(r)) cur.broadcast=true;
     });
   });
-  out.sort(function(a,b){ return String(b.start).localeCompare(String(a.start)); });
+  out.sort(function(a,b){ return (b.startTime??-Infinity)-(a.startTime??-Infinity); });
   out.forEach(function(s,i){ s.id=s.consumerId+"#"+i; });
   return out;
 }
+function getAllSessions(){
+  if(sessionCache?.data!==DATA||sessionCache.gap!==state.gap){
+    sessionCache={data:DATA,gap:state.gap,sessions:buildSessions(DATA)};
+  }
+  return sessionCache.sessions;
+}
 function sessionSummary(s){
-  const t=s.msgs.find(function(r){ return r.type==="文本"&&(r.content||"").trim(); });
+  const t=(s.visibleMsgs||s.msgs).find(function(r){ return r.type==="文本"&&(r.content||"").trim(); });
   return t?(t.content||"").trim().replace(/\s+/g," ").slice(0,40):"[无文本]";
 }
 function renderStats(){
@@ -543,12 +603,12 @@ function renderStats(){
   DATA.forEach(function(r){ if(r.sender)senders.add(r.sender); if(r.type)types.add(r.type); });
   const min=times[0]?times[0].slice(0,10):"—";
   const max=times.length?times[times.length-1].slice(0,10):"—";
-  const tagCounts={}; let markedMsgs=0;
+  const tagCounts=Object.create(null); let markedMsgs=0;
   Object.keys(ANN).forEach(function(k){ const a=ANN[k]; if(!a||!Array.isArray(a.tags)||!a.tags.length) return; markedMsgs++; a.tags.forEach(function(t){tagCounts[t]=(tagCounts[t]||0)+1;}); });
   const tagSummary=ANN_TAGS.filter(function(t){return tagCounts[t];}).map(function(t){return t+" "+tagCounts[t];}).join(" / ")||"暂无标注";
   const cards=[
     {label:"消费者数量",value:buildConsumers().length,sub:"唯一消费者 ID"},
-    {label:"会话数量",value:buildSessions(DATA).length.toLocaleString(),sub:"间隔 > "+state.gap+" 分钟切分"},
+    {label:"会话数量",value:getAllSessions().length.toLocaleString(),sub:"间隔 > "+state.gap+" 分钟切分"},
     {label:"消息总数",value:DATA.length.toLocaleString(),sub:"本地已保存记录"},
     {label:"时间范围",value:min+" ~ "+max,small:true,sub:"最早 ~ 最新记录"},
     {label:"发送方数量",value:senders.size,sub:"客服与买家账号"},
@@ -562,7 +622,7 @@ function renderStats(){
     })()
   ];
   $("stats").innerHTML=cards.map(function(c){return '<div class="stat"><div class="label">'+esc(c.label)+'</div><div class="value'+(c.small?" small":"")+'">'+esc(c.value)+'</div><div class="sub">'+esc(c.sub)+'</div></div>';}).join("");
-  $("srcBadge").textContent="本机文件 · "+DATA.length.toLocaleString()+" 条";
+  $("srcBadge").textContent=recordsVersion?"本机文件 · "+DATA.length.toLocaleString()+" 条":"聊天记录未加载，已暂停写入";
 }
 function renderFilterOptions(){
   const consumers=buildConsumers(), sel=$("fConsumer"), cur=sel.value;
@@ -583,8 +643,15 @@ function filterSessions(sessions){
     return true;
   });
 }
+function getVisibleSessions(){
+  const matched=new Set(getFiltered());
+  return filterSessions(getAllSessions()).flatMap(function(s){
+    const visibleMsgs=s.msgs.filter(function(r){ return matched.has(r); });
+    return visibleMsgs.length?[{...s,visibleMsgs:visibleMsgs}]:[];
+  });
+}
 function renderConsumerList(){
-  const sessions=filterSessions(buildSessions(getFiltered()));
+  const sessions=getVisibleSessions();
   $("consumerCount").textContent=sessions.length+" 个会话";
   if(!sessions.length){
     $("consumerList").innerHTML='<div class="empty" style="padding:40px 14px"><h3>'+(DATA.length?"没有匹配的会话":"暂无数据")+'</h3><p>'+(DATA.length?"试试调整筛选条件或会话间隔。":"点击右上角「追加导入表格」开始录入聊天记录。")+'</p></div>';
@@ -598,7 +665,7 @@ function renderConsumerList(){
   Array.prototype.forEach.call($("consumerList").querySelectorAll(".c-item"),function(el){
     el.addEventListener("click",function(){
       state.sessionId=(state.sessionId===el.dataset.id)?"":el.dataset.id;
-      state.limit=200; renderConsumerList(); renderTimeline();
+      state.limit=200; renderConsumerList(); renderTimeline(); if(VIEW_STATE.current==="chart") renderCharts();
     });
   });
 }
@@ -612,34 +679,42 @@ function getFiltered(){
     if(sd&&(r.sender||"").toLowerCase().indexOf(sd)===-1) return false;
     if(kw&&((r.content||"")+" "+(r.sender||"")+" "+(r.file||"")+" "+(r.consumerId||"")).toLowerCase().indexOf(kw)===-1) return false;
     return true;
-  }).sort(function(a,b){ return String(a.time).localeCompare(String(b.time)); });
+  });
 }
 function mediaHtml(r){
-  let url=(r.file||"").trim();
-  if(!/^https?:/i.test(url)){ try{ const c=JSON.parse(r.content||""); if(c&&c.url)url=c.url; }catch(e){} }
-  if(!/^https?:/i.test(url)) return "";
-  return '<div class="media"><img src="'+esc(url)+'" alt="附件" loading="lazy" onclick="window.open(this.src,\'_blank\')"><a href="'+esc(url)+'" target="_blank" rel="noopener">查看原图 / 附件 ↗</a></div>';
+  let value=(r.file||"").trim();
+  if(!/^https?:/i.test(value)){
+    try{
+      const card=JSON.parse(r.content||"");
+      if(typeof card?.url==="string") value=card.url;
+    }catch{ /* 普通消息不是 JSON 卡片。 */ }
+  }
+  try{
+    const url=new URL(value);
+    if(url.protocol!=="https:"&&url.protocol!=="http:") return "";
+    return '<div class="media"><a href="'+esc(url.href)+'" target="_blank" rel="noopener noreferrer">打开外部附件 ↗</a></div>';
+  }catch{ return ""; }
 }
 function renderTimeline(){
-  const allSessions=filterSessions(buildSessions(getFiltered()));
+  const allSessions=getVisibleSessions();
   const sessions=state.sessionId?allSessions.filter(function(s){return s.id===state.sessionId;}):allSessions;
-  const list=sessions.reduce(function(a,s){return a.concat(s.msgs);},[]);
-  $("tlCount").textContent=list.length.toLocaleString()+" 条";
+  const visibleCount=sessions.reduce(function(count,s){ return count+s.visibleMsgs.length; },0);
+  $("tlCount").textContent=visibleCount.toLocaleString()+" 条";
   const box=$("timeline");
-  if(!list.length){
+  if(!visibleCount){
     box.innerHTML='<div class="empty"><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><h3>'+(DATA.length?"没有符合条件的聊天记录":"暂无聊天记录")+'</h3><p>'+(DATA.length?"调整消费者 ID、日期、发送方或关键词后再试。":"点击右上角「追加导入表格」导入 CSV / JSON 文件，数据会自动保存在本机文件中。")+'</p></div>';
     return;
   }
   const shownSessions=[]; let count=0;
-  sessions.forEach(function(s){ if(count>=state.limit) return; shownSessions.push(s); count+=s.msgs.length; });
+  sessions.forEach(function(s){ if(count>=state.limit) return; shownSessions.push(s); count+=s.visibleMsgs.length; });
   const isAll=!state.consumerId;
-  let html='<div class="tl-toolbar"><span class="summary">共 <b>'+list.length.toLocaleString()+'</b> 条 / '+sessions.length+' 个会话，当前显示 '+count.toLocaleString()+' 条 · 间隔阈值 '+state.gap+' 分钟</span></div>';
+  let html='<div class="tl-toolbar"><span class="summary">共 <b>'+visibleCount.toLocaleString()+'</b> 条 / '+sessions.length+' 个会话，当前显示 '+count.toLocaleString()+' 条 · 间隔阈值 '+state.gap+' 分钟</span></div>';
   shownSessions.forEach(function(s){
     html+='<div class="sess-sep"><span class="sess-line"></span><span class="lbl'+(s.broadcast?" broadcast":"")+'">'+(s.broadcast?"营销广播":"会话")+' '+esc(s.consumerId)+' · '+esc((s.start||"").slice(0,16))+' · '+s.msgs.length+' 条</span>'
-      +'<button class="ann-btn ai-sess-btn" data-sess="'+esc(s.id)+'" title="用 AI 分析本会话">✦ AI 分析</button>'
+      +'<button class="ann-btn ai-sess-btn" data-sess="'+esc(s.id)+'" title="用 AI 分析完整会话">✦ AI 分析</button>'
       +'<span class="sess-line"></span></div>'
       +aiResultHtml(s);
-    html+=s.msgs.map(function(r){
+    html+=s.visibleMsgs.map(function(r){
       const isBuyer=r.account&&r.sender===r.account;
       const isSystem=!isBuyer&&(/助手|系统/.test(r.sender||"")||r.type==="消息卡片");
       const role=isBuyer?"buyer":(isSystem?"system":"seller");
@@ -673,7 +748,16 @@ function renderTimeline(){
 /* ── 标注浮层 ── */
 let annPop=null;
 function closeAnnPop(){ if(annPop){ annPop.remove(); annPop=null; } }
+function editAnnotation(current,tags,note){
+  const {tags:oldTags,note:oldNote,updatedAt,...saved}=current||{};
+  if(tags.length||note) return {...saved,tags:tags,note:note,updatedAt:new Date().toISOString()};
+  return Object.keys(saved).length?saved:null;
+}
 function openAnnPop(key,anchor,ev){
+  if(!annVersion||annSaving||AI_RUNNING||restoring){
+    toast("当前无法保存标注，请待本机标注加载或保存完成后再试。","err");
+    return;
+  }
   closeAnnPop();
   const cur=ANN[key]||{tags:[],note:""};
   const sel=new Set(cur.tags||[]);
@@ -683,7 +767,7 @@ function openAnnPop(key,anchor,ev){
   pop.innerHTML='<h4>质检标注 · '+esc(preview)+'</h4>'
     +'<div class="ann-opts">'+ANN_TAGS.map(function(t){return '<button type="button" class="ann-opt" data-t="'+esc(t)+'" data-on="'+(sel.has(t)?"true":"false")+'">'+esc(t)+'</button>';}).join("")+'</div>'
     +'<textarea placeholder="备注（可选）">'+esc(cur.note||"")+'</textarea>'
-    +'<div class="ann-actions"><button type="button" class="btn" data-act="cancel">取消</button><button type="button" class="btn primary" data-act="save">保存</button>'+(sel.size?'<button type="button" class="btn danger" data-act="del">删除</button>':"")+'</div>';
+    +'<div class="ann-actions"><button type="button" class="btn" data-act="cancel">取消</button><button type="button" class="btn primary" data-act="save">保存</button>'+(sel.size||cur.note?'<button type="button" class="btn danger" data-act="del">删除人工标注</button>':"")+'</div>';
   document.body.appendChild(pop); annPop=pop;
   const r=anchor.getBoundingClientRect();
   let left=Math.min(r.left,window.innerWidth-280); if(left<8)left=8;
@@ -696,16 +780,16 @@ function openAnnPop(key,anchor,ev){
     b.addEventListener("click",async function(){
       const act=b.dataset.act;
       if(act==="cancel"){ closeAnnPop(); return; }
-      if(act==="del"){ delete ANN[key]; }
-      else {
-        const note=pop.querySelector("textarea").value.trim();
-        const tags=ANN_TAGS.filter(function(t){return sel.has(t);});
-        if(!tags.length&&!note){ delete ANN[key]; }
-        else ANN[key]={tags:tags,note:note,updatedAt:new Date().toISOString()};
+      const note=act==="del"?"":pop.querySelector("textarea").value.trim();
+      const tags=act==="del"?[]:ANN_TAGS.filter(function(t){return sel.has(t);});
+      const entry=editAnnotation(ANN[key],tags,note);
+      const next={...ANN};
+      if(entry) next[key]=entry;
+      else delete next[key];
+      if(await saveAnnotations(next)){
+        closeAnnPop();
+        renderStats(); renderFilterOptions(); renderConsumerList(); renderTimeline();
       }
-      const ok=await saveAnnotations();
-      closeAnnPop();
-      if(ok){ renderStats(); renderFilterOptions(); renderConsumerList(); renderTimeline(); }
     });
   });
 }
@@ -873,9 +957,14 @@ function downloadBadRows(p){
 async function confirmImport(p){
   const recs=p.ok||[];
   if(!recs.length){ toast("没有可导入的有效行。","err"); return; }
-  const seen=new Set(DATA.map(sig)); let added=0,dup=0;
-  recs.forEach(function(r){ const s=sig(r); if(seen.has(s)){dup++;return;} seen.add(s); DATA.push(r); added++; });
-  if(!(await saveRecords())){ DATA=DATA.slice(0,DATA.length-added); renderAll(); closeImportPreview(); return; }
+  if(!recordsVersion||recordsSaving||restoring){
+    toast("当前无法导入，请确认本机记录已成功加载。","err");
+    return;
+  }
+  const next=DATA.slice(), seen=new Set(DATA.map(sig));
+  let added=0,dup=0;
+  recs.forEach(function(r){ const s=sig(r); if(seen.has(s)){dup++;return;} seen.add(s); next.push(r); added++; });
+  if(added&&!(await saveRecords(next))) return;
   closeImportPreview();
   renderAll();
   const badMsg=p.bad&&p.bad.length?"，跳过脏行 "+p.bad.length+" 条":"";
@@ -897,13 +986,13 @@ const EXPORT_STATE={ scope:"filtered", format:"csv", fields:null, sessionNo:fals
 /** 收集导出范围内的记录（保持会话内时间顺序） */
 function collectExportRows(scope){
   if(scope==="all") return DATA.slice().sort(function(a,b){ return String(a.time).localeCompare(String(b.time)); });
-  const allSessions=filterSessions(buildSessions(getFiltered()));
+  const allSessions=getVisibleSessions();
   const sessions=state.sessionId
     ? allSessions.filter(function(s){ return s.id===state.sessionId; })
     : allSessions;
   const rows=[];
   sessions.forEach(function(s){
-    s.msgs.forEach(function(r){
+    s.visibleMsgs.forEach(function(r){
       rows.push(EXPORT_STATE.sessionNo?Object.assign({},r,{__sess:s.id,__sessStart:s.start}):r);
     });
   });
@@ -1199,7 +1288,7 @@ function renderAiDialog(){
       +'<div class="imp-field"><label>单次最大 tokens</label><input type="number" id="aiMaxTokens" min="64" max="8000" value="'+d.maxTokens+'" style="border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:12px;background:#fff;color:var(--text)"></div>'
     +'</div></div>'
     +'<div class="imp-sec"><h4>隐私与成本</h4><div class="exp-note">'
-      +'· 仅发送你点击「AI 分析」的那个会话的消息文本（单次上限约 12000 字符，超长自动截断）。<br>'
+      +'· 分析时向所选模型发送完整会话的消息正文、发送方、时间和消息类型，上限约 12000 字符。无正文的附件只发送占位符。<br>'
       +'· 每次分析都会消耗上游模型额度；免费额度模型显示为 0 成本。<br>'
       +'· 分析结果写入本机 annotations.json，不会上传到其它地方。'
     +'</div></div>'
@@ -1377,7 +1466,8 @@ function svgDonut(data, opts){
 /** 按当前筛选结果渲染全部图表 */
 function renderCharts(){
   const grid=$("chartGrid"); if(!grid) return;
-  const rows=getFiltered();
+  const rows=getVisibleSessions().filter(function(s){ return !state.sessionId||s.id===state.sessionId; })
+    .flatMap(function(s){ return s.visibleMsgs; });
   if(!rows.length){
     grid.innerHTML='<div class="chart-card"><div class="chart-empty">当前筛选范围内没有数据，请调整筛选条件。</div></div>';
     return;
@@ -1392,46 +1482,47 @@ function renderCharts(){
     +'<div class="chart-card"><h3>发送方活跃度 Top 10</h3><div class="chart-sub">按消息条数降序</div>'+svgBarH(bySender,{labelWidth:170})+'</div>';
 }
 $("clearDataBtn").addEventListener("click",async function(){
-  if(!DATA.length){ toast("当前已经是空白数据。","ok"); return; }
-  if(!confirm("确定清空全部 "+DATA.length.toLocaleString()+" 条聊天记录？此操作会删除本机保存的数据文件与全部质检标注。")) return;
-  lastCleared=DATA.slice(); const lastAnn=ANN; DATA=[]; ANN={};
-  if(!(await saveRecords({allowShrink:true}))){ DATA=lastCleared.slice(); ANN=lastAnn; renderAll(); return; }
-  await saveAnnotations();
+  if(!DATA.length&&!Object.keys(ANN).length){ toast("当前已经是空白数据。","ok"); return; }
+  if(!confirm("确定清空全部 "+DATA.length.toLocaleString()+" 条聊天记录与质检标注？已有内容会保留在本机轮转备份中。")) return;
+  if(DATA.length&&!(await saveRecords([], {allowShrink:true}))) return;
+  const annotationsCleared=!Object.keys(ANN).length||await saveAnnotations({});
+  unsavedAi.clear();
   renderAll();
-  toast("已恢复为空白数据，质检标注也已清空。","ok");
+  toast(annotationsCleared?"聊天记录和质检标注均已清空。":"聊天记录已清空，质检标注清空失败。",annotationsCleared?"ok":"err");
 });
 
 /* ---------- 从备份恢复 ---------- */
 $("restoreBtn").addEventListener("click",async function(){
-  let list;
+  if(restoring||recordsSaving||annSaving||AI_RUNNING) return;
+  restoring=true;
+  updateStorageControls();
   try{
     const res=await fetch(API_BASE+"/backups",{headers:{"Accept":"application/json"}});
     if(!res.ok) throw new Error("HTTP "+res.status);
-    list=(await res.json()).backups||[];
-  }catch(e){ toast("无法读取备份列表："+(e&&e.message?e.message:String(e)),"err"); return; }
-  const records=list.filter(function(b){return b.file==="records";});
-  if(!records.length){ toast("暂无可用备份（每次保存会自动生成，最多保留 3 代）。","err"); return; }
-  const lines=records.map(function(b){
-    const mb=(b.bytes/1048576).toFixed(2);
-    return "第 "+b.generation+" 代 · "+mb+" MB · "+new Date(b.modified).toLocaleString();
-  });
-  const pick=prompt("选择要恢复的记录备份（输入序号 1-"+records.length+"）：\n\n"+lines.map(function(l,i){return (i+1)+") "+l;}).join("\n"),"1");
-  if(pick===null) return;
-  const idx=Number(pick)-1;
-  if(!Number.isInteger(idx)||idx<0||idx>=records.length){ toast("序号无效。","err"); return; }
-  const target=records[idx];
-  if(!confirm("确定用「第 "+target.generation+" 代备份」覆盖当前记录？\n当前状态会先被转存为第 1 代备份，可再恢复。")) return;
-  try{
-    const res=await fetch(API_BASE+"/restore",{
+    const backups=(await res.json()).backups||[];
+    if(!backups.length){ toast("暂无可用备份。","err"); return; }
+    const labels={records:"聊天记录",annotations:"质检标注"};
+    const lines=backups.map(function(b){
+      return labels[b.file]+" · 第 "+b.generation+" 代 · "+(b.bytes/1048576).toFixed(2)+" MB · "+new Date(b.modified).toLocaleString();
+    });
+    const pick=prompt("选择要恢复的备份（输入序号 1-"+backups.length+"）：\n\n"+lines.map(function(l,i){return (i+1)+") "+l;}).join("\n"),"1");
+    if(pick===null) return;
+    const target=backups[Number(pick)-1];
+    if(!target){ toast("序号无效。","err"); return; }
+    if(!confirm("确定用第 "+target.generation+" 代备份覆盖当前"+labels[target.file]+"？当前文件会先转存为备份。")) return;
+    const restore=await fetch(API_BASE+"/restore",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({file:"records",generation:target.generation}),
+      body:JSON.stringify(target),
     });
-    const payload=await res.json();
-    if(!res.ok||!payload.ok) throw new Error(payload.error||("HTTP "+res.status));
-    await fetchRecords(); await fetchAnnotations(); renderAll();
-    toast("已从第 "+target.generation+" 代备份恢复，共 "+payload.count.toLocaleString()+" 条。","ok");
-  }catch(e){ toast("恢复失败："+(e&&e.message?e.message:String(e)),"err"); }
+    const payload=await restore.json();
+    if(!restore.ok||!payload.ok) throw new Error(payload.error||("HTTP "+restore.status));
+    const refreshed=target.file==="records"?await fetchRecords():await fetchAnnotations();
+    unsavedAi.clear();
+    renderAll();
+    toast(refreshed?"已恢复"+labels[target.file]+"，共 "+payload.count.toLocaleString()+" 条。":"备份已恢复，请刷新页面重新读取。",refreshed?"ok":"err");
+  }catch(e){ toast("恢复失败："+e.message,"err"); }
+  finally{ restoring=false; updateStorageControls(); }
 });
 // <parse-core> 纯解析与列映射函数：tests/parse.test.mjs 按这对标记抽取后验证。
 function parseCSV(text){
