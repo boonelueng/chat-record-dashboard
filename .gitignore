@@ -1,2 +1,5 @@
 node_modules/
 *.tmp
+
+# Windows 保留设备名残留（非项目文件）
+CON
