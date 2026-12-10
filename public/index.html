@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>聊天记录检查仪表盘</title>
+<meta name="dashboard-token" id="dashboardToken" content="__DSH_CHAT_INSPECTOR_TOKEN__">
 <style>
 :root{
   --bg:#f4f6fb; --card:#ffffff; --primary:#4f46e5; --primary-soft:#eef2ff;
@@ -282,6 +283,11 @@ const unsavedAi = new Map();
 const state = { consumerId:"", from:"", to:"", sender:"", keyword:"", type:"", kind:"", annTag:"", gap:30, sessionId:"", limit:200 };
 
 function $(id){ return document.getElementById(id); }
+function dashboardFetch(path, options={}){
+  const headers=new Headers(options.headers);
+  headers.set("X-DSH-Chat-Inspector-Token",$("dashboardToken").content);
+  return fetch(API_BASE+path,{...options,headers});
+}
 function esc(s){ return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
 function hl(text,kw){ const t=esc(text); if(!kw) return t; const k=esc(kw); return k?t.split(k).join("<mark>"+k+"</mark>"):t; }
 /**
@@ -323,7 +329,7 @@ function updateStorageControls(){
 }
 async function fetchRecords(){
   try{
-    const res=await fetch(API_BASE+"/records",{headers:{"Accept":"application/json"}});
+    const res=await dashboardFetch("/records",{headers:{"Accept":"application/json"}});
     const payload=await res.json();
     if(!res.ok||!Array.isArray(payload.records)||!payload.version){
       throw new Error(payload.error||("HTTP "+res.status));
@@ -342,7 +348,7 @@ async function saveRecords(records, opts){
   recordsSaving=true;
   updateStorageControls();
   try{
-    const res=await fetch(API_BASE+"/records",{
+    const res=await dashboardFetch("/records",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({records:records,baseVersion:recordsVersion,allowShrink:!!opts?.allowShrink}),
@@ -365,7 +371,7 @@ async function saveRecords(records, opts){
 }
 async function fetchAnnotations(){
   try{
-    const res=await fetch(API_BASE+"/annotations",{headers:{"Accept":"application/json"}});
+    const res=await dashboardFetch("/annotations",{headers:{"Accept":"application/json"}});
     const payload=await res.json();
     if(!res.ok||!payload.annotations||!payload.version){
       throw new Error(payload.error||("HTTP "+res.status));
@@ -384,7 +390,7 @@ async function saveAnnotations(next){
   annSaving=true;
   updateStorageControls();
   try{
-    const res=await fetch(API_BASE+"/annotations",{
+    const res=await dashboardFetch("/annotations",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({annotations:next,baseVersion:annVersion}),
@@ -409,7 +415,7 @@ function annKey(r){ return encodeURIComponent(sig(r)); }
 // 一条消息当前的标注（不存在返回 null）
 async function fetchSensitive(){
   try{
-    const res=await fetch(API_BASE+"/sensitive",{headers:{"Accept":"application/json"}});
+    const res=await dashboardFetch("/sensitive",{headers:{"Accept":"application/json"}});
     if(!res.ok){ SENSITIVE=[]; sensVersion=""; return; }
     const payload=await res.json();
     SENSITIVE=Array.isArray(payload.words)?payload.words:[];
@@ -418,7 +424,7 @@ async function fetchSensitive(){
 }
 async function saveSensitive(words){
   try{
-    const res=await fetch(API_BASE+"/sensitive",{
+    const res=await dashboardFetch("/sensitive",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({words:words}),
@@ -433,7 +439,7 @@ async function saveSensitive(words){
 /* ── AI ── */
 async function fetchAiStatus(){
   try{
-    const res=await fetch(API_BASE+"/ai/status",{headers:{"Accept":"application/json"}});
+    const res=await dashboardFetch("/ai/status",{headers:{"Accept":"application/json"}});
     if(!res.ok){
       // 区分「路由未加载」与「llm 服务缺失」：404 说明后端代码还是旧版
       AI_STATUS={
@@ -506,7 +512,7 @@ async function runSessionAi(sessionId, mode){
   AI_RUNNING=true;
   updateStorageControls();
   try{
-    const res=await fetch(API_BASE+"/ai/analyze",{
+    const res=await dashboardFetch("/ai/analyze",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({mode:mode||"summary", sigs:sigs, key:key}),
@@ -1222,7 +1228,7 @@ async function openAiDialog(){
   // 若已存 provider 但模型列表为空或不属于该 provider，按该 provider 重新取一次
   if(AI_STATE.draft.provider && !AI_STATUS.models.length){
     try{
-      const res=await fetch(API_BASE+"/ai/status?provider="+encodeURIComponent(AI_STATE.draft.provider));
+      const res=await dashboardFetch("/ai/status?provider="+encodeURIComponent(AI_STATE.draft.provider));
       if(res.ok){
         const p=await res.json();
         AI_STATUS.models=Array.isArray(p.models)?p.models:[];
@@ -1302,7 +1308,7 @@ function renderAiDialog(){
     d.provider=nextProvider; d.model="";
     // provider 变化后必须按新 provider 重新拉模型列表
     try{
-      const res=await fetch(API_BASE+"/ai/status?provider="+encodeURIComponent(nextProvider));
+      const res=await dashboardFetch("/ai/status?provider="+encodeURIComponent(nextProvider));
       if(res.ok){
         const p=await res.json();
         AI_STATUS.providers=Array.isArray(p.providers)?p.providers:AI_STATUS.providers;
@@ -1323,7 +1329,7 @@ function renderAiDialog(){
     b.addEventListener("click",async function(){
       if(b.dataset.act==="close"){ closeAiDialog(); return; }
       try{
-        const res=await fetch(API_BASE+"/settings",{
+        const res=await dashboardFetch("/settings",{
           method:"POST",
           headers:{"Content-Type":"application/json"},
           body:JSON.stringify({ai:d}),
@@ -1497,7 +1503,7 @@ $("restoreBtn").addEventListener("click",async function(){
   restoring=true;
   updateStorageControls();
   try{
-    const res=await fetch(API_BASE+"/backups",{headers:{"Accept":"application/json"}});
+    const res=await dashboardFetch("/backups",{headers:{"Accept":"application/json"}});
     if(!res.ok) throw new Error("HTTP "+res.status);
     const backups=(await res.json()).backups||[];
     if(!backups.length){ toast("暂无可用备份。","err"); return; }
@@ -1510,7 +1516,7 @@ $("restoreBtn").addEventListener("click",async function(){
     const target=backups[Number(pick)-1];
     if(!target){ toast("序号无效。","err"); return; }
     if(!confirm("确定用第 "+target.generation+" 代备份覆盖当前"+labels[target.file]+"？当前文件会先转存为备份。")) return;
-    const restore=await fetch(API_BASE+"/restore",{
+    const restore=await dashboardFetch("/restore",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify(target),

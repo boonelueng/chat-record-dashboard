@@ -13,7 +13,7 @@ const document = {
   querySelectorAll: () => [],
 }
 function dashboard() {
-  const ctx = createContext({ document, URL })
+  const ctx = createContext({ document, URL, Headers })
   script.runInContext(ctx)
   return (expression) => new Script(expression).runInContext(ctx)
 }

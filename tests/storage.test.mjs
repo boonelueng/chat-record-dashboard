@@ -37,9 +37,9 @@ async function withDashboard(t) {
     data: (name) => join(home, 'dsh-chat-inspector', name),
     read: (name, init = { headers: { 'Sec-Fetch-Site': 'same-origin' } }) =>
       fetch(origin + prefix + '/' + name, init),
-    write: (name, value) => fetch(origin + prefix + '/' + name, {
+    write: (name, value, headers = { Origin: origin }) => fetch(origin + prefix + '/' + name, {
       method: 'POST',
-      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify(value),
     }),
   }
@@ -53,6 +53,25 @@ test('数据读取限制在本机同源页面，敏感响应禁止缓存', async
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('cache-control'), 'no-store')
   assert.equal(response.headers.get('cross-origin-resource-policy'), 'same-origin')
+})
+
+test('桌面转发去掉 Origin 与 Sec-Fetch-Site 后，可用仪表盘令牌读取和保存', async (t) => {
+  const app = await withDashboard(t)
+  const page = await app.read('', {})
+  assert.equal(page.status, 200)
+  assert.equal(page.headers.get('cache-control').startsWith('no-store'), true)
+  const html = await page.text()
+  const token = html.match(/id="dashboardToken" content="([^"]+)"/)?.[1]
+  assert.ok(token && token !== '__DSH_CHAT_INSPECTOR_TOKEN__')
+  const headers = { 'X-DSH-Chat-Inspector-Token': token }
+  const loaded = await app.read('records', { headers })
+  assert.equal(loaded.status, 200)
+  const { version } = await loaded.json()
+  const input = { records: [record], baseVersion: version }
+  assert.equal((await app.write('records', input, {})).status, 403)
+  assert.equal((await app.write('records', input, { ...headers, 'Sec-Fetch-Site': 'cross-site' })).status, 403)
+  assert.equal((await app.write('records', input, headers)).status, 200)
+  assert.deepEqual((await (await app.read('records', { headers })).json()).records, [record])
 })
 
 test('全量写入需要当前版本，旧窗口无法覆盖空库和新库', async (t) => {
