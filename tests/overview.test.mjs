@@ -17,7 +17,7 @@ const records = [
   { consumerId: 'private-id-3', content: '', file: 'https://example.test/private-attachment' },
 ]
 
-function setup({ stream, rows = records, enabled = true } = {}) {
+function setup({ stream, rows = records, enabled = true, words = [] } = {}) {
   const sent = []
   let annotations = {}
   const llm = {
@@ -31,6 +31,7 @@ function setup({ stream, rows = records, enabled = true } = {}) {
     PREFIX: '/dsh-chat-inspector',
     readSettings: () => ({ ai: { enabled, provider: 'mock', model: 'test-model', maxTokens: 800 } }),
     readRecords: () => rows,
+    readSensitive: () => ({ words }),
     readAnnotations: () => annotations,
     writeAnnotations: (value) => { annotations = value },
     versionOf: (input) => 'records-' + input.length,
@@ -249,4 +250,52 @@ test('人工复核只保存有效报告的结论、类别和去重会话，拦�
   assert.equal((await request('POST', '/reviews', input)).status, 409)
   invalidate()
   assert.deepEqual((await request('GET', '/reviews')).value.reviews[saved.value.review.id], saved.value.review)
+})
+
+test('保存每家店上一份成功的 AI 报告，重载后仍可复核和修改', async () => {
+  const { request, invalidate } = setup({ rows: [{ ...records[0], shop: '甲店' }] })
+  const scope = { kind: 'shop', shop: '甲店', from: '', to: '' }
+  assert.equal((await request('POST', '', { ...confirmation, recordsVersion: 'records-1', scope })).status, 202)
+  const job = await awaitStatus(request, (value) => value.status === 'completed')
+  assert.equal(job.persisted, true)
+  invalidate()
+  const params = new URLSearchParams({ source: 'ai', shop: '甲店' })
+  assert.equal((await request('GET', '?' + params)).value.id, job.id)
+  assert.equal((await request('GET', '?source=ai')).value.status, 'idle')
+  const input = { jobId: job.id, index: 0, decision: 'confirmed', category: '反复追问未解决', sessions: [], baseReviewedAt: '' }
+  const saved = await request('POST', '/reviews', input)
+  assert.equal(saved.status, 200)
+  const edited = await request('POST', '/reviews', {
+    ...input, jobId: undefined, reviewId: saved.value.review.id, decision: 'rejected', baseReviewedAt: saved.value.review.reviewedAt,
+  })
+  assert.equal(edited.status, 200)
+  assert.equal(edited.value.review.decision, 'rejected')
+  assert.equal(edited.value.review.confirmedAt, null)
+})
+
+test('离线质检无需启用 AI，按范围保留可直接复核的规则命中且不调用模型', async () => {
+  const row = (shop,time,sender,content) => ({ shop, consumerId:'a', sender, type:'文本', time, content })
+  const { request, sent } = setup({ enabled: false, words: ['加*急'], rows: [
+    row('甲店','2026-12-10T10:00:00+08:00','买家','什么时候处理？'),
+    row('甲店','2026-12-10T10:20:00+08:00','买家','怎么还没处理？'),
+    row('甲店','2026-12-10T10:35:00+08:00','客服','今天回复，已经标记加急'),
+    row('乙店','2026-12-10T10:00:00+08:00','客户','什么时候处理？'),
+    row('甲店','2026-12-11T10:00:00+08:00','客户','什么时候处理？'),
+  ] })
+  const scope = { kind:'shop',shop:'甲店',from:'2026-12-10',to:'2026-12-10' }
+  const { value: job } = await request('POST','/offline',{ scope, gapMinutes:30,recordsVersion:'records-5' })
+  assert.equal(job.status,'completed')
+  assert.equal(job.source,'offline')
+  assert.equal(job.records,3)
+  assert.equal(job.checkedSessions,1)
+  assert.deepEqual(job.findings.map((f)=>f.category),['回复超时或未回复','反复追问未解决','承诺待跟进','敏感词命中'])
+  assert.match(job.findings[0].issue,/35 分钟/)
+  assert.equal(new Set(job.findings.map((f)=>f.sessionKey)).size,1)
+  assert.equal(sent.length,0)
+  const params = new URLSearchParams({ source:'offline',shop:'甲店' })
+  assert.equal((await request('GET','?'+params)).value.id,job.id)
+  const saved = await request('POST','/reviews',{jobId:job.id,index:0,decision:'confirmed',
+    category:job.findings[0].category,sessions:[job.findings[0].sessionKey],baseReviewedAt:''})
+  assert.equal(saved.status,200)
+  assert.equal(saved.value.review.source,'offline')
 })

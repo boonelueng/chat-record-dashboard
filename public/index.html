@@ -244,7 +244,7 @@ header.top h1 .dot{color:var(--primary)}
       <div class="field small"><label for="fKind">会话类型</label><select id="fKind"><option value="">全部</option><option value="real">真实咨询</option><option value="broadcast">营销广播</option></select></div>
       <div class="field small"><label for="fAnnTag">质检标签</label><select id="fAnnTag"><option value="">全部标签</option></select></div>
       <div class="field small"><label for="fGap">会话间隔（分钟）</label><input type="number" id="fGap" min="1" max="10080" value="30"></div>
-      <div class="actions"><button class="btn" id="clearBtn">重置筛选</button><button class="btn" id="shopOverviewBtn" disabled>分析当前店铺</button></div>
+      <div class="actions"><button class="btn" id="clearBtn">重置筛选</button><button class="btn" id="shopOverviewBtn" disabled>分析当前店铺</button><button class="btn" id="offlineQualityBtn">离线质检</button></div>
     </div>
     <div class="quick" id="quick">
       <span class="q-label">快捷日期</span>
@@ -452,6 +452,18 @@ async function saveSensitive(words){
   }catch(e){ toast("敏感词保存失败："+(e&&e.message?e.message:String(e)),"err"); return false; }
 }
 /* ── AI ── */
+async function fetchAiPreferences(){
+  try{
+    const response=await dashboardFetch("/settings");
+    if(!response.ok) return;
+    const {ai}=await response.json();
+    if(!ai||typeof ai!=="object") return;
+    AI_STATUS.enabled=ai.enabled===true;
+    AI_STATUS.provider=typeof ai.provider==="string"?ai.provider:"";
+    AI_STATUS.model=typeof ai.model==="string"?ai.model:"";
+    AI_STATUS.maxTokens=Number.isInteger(ai.maxTokens)?ai.maxTokens:800;
+  }catch{ /* AI 设置可在需要时重新打开。 */ }
+}
 async function fetchAiStatus(){
   try{
     const res=await dashboardFetch("/ai/status",{headers:{"Accept":"application/json"}});
@@ -557,8 +569,8 @@ function parseTime(value){
 }
 function isBroadcast(r){ return /^hy-/i.test(r.sender||"") && r.type==="消息卡片"; }
 // 按消费者分组、组内按时间升序，相邻间隔超过 gap 分钟则切一个新会话
-function buildSessions(rows){
-  const gapMin=Math.max(1,Number(state.gap)||30), gapMs=gapMin*60000;
+function buildSessions(rows,gap=state.gap){
+  const gapMin=Math.max(1,Number(gap)||30), gapMs=gapMin*60000;
   const byCustomer=new Map();
   rows.forEach(function(r){
     if(!r.consumerId) return;
@@ -1467,99 +1479,121 @@ function closeOverview(){
   overviewMask=null;
 }
 function overviewScopeLabel(scope){
-  if(scope?.kind!=="shop") return "全部已导入记录";
-  const dates=scope.from||scope.to?(scope.from||"不限起始日")+" 至 "+(scope.to||"不限结束日"):"全部日期";
-  return shopLabel(scope.shop)+" · "+dates;
+  const label=scope?.kind==="shop"?shopLabel(scope.shop):"全部店铺";
+  if(scope?.from||scope?.to) return label+" · "+(scope.from||"不限起始日")+" 至 "+(scope.to||"不限结束日");
+  return scope?.kind==="shop"?label+" · 全部日期":"全部已导入记录";
 }
-function renderOverview(box, job, requested){
+function renderOverview(box, job, requested, source, shownIssues){
   const scope=job.scope||requested;
+  const offline=source==="offline";
+  const title=offline?"离线质检":"客服记录分析";
   const active=job.status==="running"||job.status==="cancelling";
   const states={
-    idle:DATA.length?"准备分析所选范围内的客服记录。":"还没有已导入的聊天记录。",
+    idle:DATA.length?"准备检查所选范围内的客服记录。":"还没有已导入的聊天记录。",
     running:job.phase==="summarizing"?"已分析全部批次，正在汇总报告。":"正在逐批分析客服记录。",
     cancelling:"正在停止，后续批次不会发送。",
     cancelled:"分析已停止。",
-    failed:job.error||"全量分析失败。",
-    completed:"分析完成。",
+    failed:job.error||"分析失败。",
+    completed:"检查完成。",
   };
   const coverage=Number.isInteger(job.records)
-    ? (job.status==="completed"?"覆盖 ":"计划覆盖 ")+job.records.toLocaleString()+" 条记录 · "+job.customers.toLocaleString()+" 位客户 · "+job.model
+    ? (job.status==="completed"?"覆盖 ":"计划覆盖 ")+job.records.toLocaleString()+" 条记录 · "
+      +(offline?job.checkedSessions.toLocaleString()+" 个会话":job.customers.toLocaleString()+" 位客户")+" · "+job.model
     : "";
-  const progress=(active?'<progress class="overview-progress" aria-label="全量分析进度" max="'+job.totalCalls+'" value="'+job.completedCalls+'"></progress>':"")
+  const progress=(active?'<progress class="overview-progress" aria-label="分析进度" max="'+job.totalCalls+'" value="'+job.completedCalls+'"></progress>':"")
     +(Number.isInteger(job.batches)?'<div class="exp-note">已完成 '+job.completedBatches+' / '+job.batches+' 批'
       +(Number.isInteger(job.attemptedCalls)?" · 已发起 "+job.attemptedCalls+" 次模型调用":"")+'</div>':"");
   let report="";
   if(job.status==="completed"&&job.report){
     report='<div class="overview-report"><h4>总体概况</h4><p>'+esc(job.report.summary)+'</p>'
       +Object.entries(overviewSections).map(function([key,label]){
-        const items=job.report[key];
-        return '<h4>'+esc(label)+'</h4>'+(items.length
-          ?'<ul>'+items.map(function(item,index){
+        if(offline&&key!=="issues") return "";
+        const items=job.report[key], shown=key==="issues"?items.slice(0,shownIssues):items;
+        return '<h4>'+esc(offline?"规则命中（待复核）":label)+'</h4>'+(items.length
+          ?'<ul>'+shown.map(function(item,index){
             const review=key==="issues"&&job.reviewIds?.[index]
               ?' <button class="btn" data-overview="review" data-issue="'+index+'">复核</button>':"";
             return '<li>'+esc(item)+review+'</li>';
           }).join("")+'</ul>'
-          :'<p>现有记录未提供充分依据。</p>');
+          :'<p>'+(offline?"本次未命中已启用规则。":"现有记录未提供充分依据。")+'</p>')
+          +(shown.length<items.length?'<button class="btn" data-overview="more">查看更多（'+(items.length-shown.length)+' 项）</button>':"");
       }).join("")+'</div>';
   }
-  box.innerHTML='<div class="imp-head"><div><h3>客服记录分析</h3>'
-    +'<div class="imp-file">'+esc(overviewScopeLabel(scope))+'</div></div>'
+  box.innerHTML='<div class="imp-head"><div><h3>'+title+'</h3><div class="imp-file">'+esc(overviewScopeLabel(scope))+'</div></div>'
     +'<button class="btn" data-overview="close">关闭</button></div>'
     +'<div class="imp-body"><p role="status">'+esc(states[job.status]||"")+'</p>'
-    +(coverage?'<div class="exp-note">'+esc(coverage)+'</div>':"")+progress+report+'</div>'
-    +'<div class="imp-foot"><button class="btn" data-overview="settings">AI 设置</button>'
+    +(coverage?'<div class="exp-note">'+esc(coverage)+'</div>':"")
+    +(job.report?'<div class="exp-note">'+(job.persisted===false?"报告未写入本机，请先下载保存。":"已保存最新报告。")
+      +(job.version!==recordsVersion?" 聊天记录已更新，结果基于当时的记录。":"")+'</div>':"")
+    +(JSON.stringify(scope)!==JSON.stringify(requested)?'<div class="exp-note">再次开始将检查 '+esc(overviewScopeLabel(requested))+'。</div>':"")
+    +(offline?'<div class="exp-note">只用本机规则检查回复、追问、待跟进承诺和敏感词，不调用模型。</div>':"")
+    +progress+report+'</div><div class="imp-foot">'
+    +(offline?"":'<button class="btn" data-overview="settings">AI 设置</button>')
     +(active?'<button class="btn danger" data-overview="cancel"'+(job.status==="cancelling"?" disabled":"")+'>停止分析</button>'
-      :'<button class="btn primary" data-overview="start"'+(!recordsVersion||!DATA.length?" disabled":"")+'>'+("开始分析"+(requested.kind==="shop"?"当前店铺":"全部记录"))+'</button>')
-    +(job.report?'<button class="btn" data-overview="download">下载报告</button>':"")+'</div>';
+      :'<button class="btn primary" data-overview="start"'+(!recordsVersion||!DATA.length?" disabled":"")+'>'
+        +(offline?"开始离线质检":"开始分析"+(requested.kind==="shop"?"当前店铺":"全部记录"))+'</button>')
+    +(job.report?'<button class="btn" data-overview="download">下载报告</button>':"")
+    +((job.status==="failed"||job.status==="cancelled")?'<button class="btn" data-overview="saved">查看上次报告</button>':"")+'</div>';
 }
 function downloadOverview(job){
-  const report=job.report;
-  const text=["客服聊天记录分析","分析范围 "+overviewScopeLabel(job.scope),
-    "覆盖 "+job.records+" 条记录，"+job.customers+" 位客户",
-    "模型 "+job.provider+" / "+job.model,"完成时间 "+job.finishedAt,
-    "\n总体概况\n"+report.summary,...Object.entries(overviewSections).map(function([key,label]){
-      return "\n"+label+"\n"+(report[key].length?report[key].map(function(item){return "- "+item;}).join("\n"):"现有记录未提供充分依据。");
+  const report=job.report, offline=job.source==="offline";
+  const text=[offline?"客服聊天记录离线质检":"客服聊天记录分析","分析范围 "+overviewScopeLabel(job.scope),
+    "覆盖 "+job.records+" 条记录，"+(offline?job.checkedSessions+" 个会话":job.customers+" 位客户"),
+    offline?"方式 本机离线规则":"模型 "+job.provider+" / "+job.model,"完成时间 "+job.finishedAt,
+    "\n总体概况\n"+report.summary,...Object.entries(overviewSections).filter(function([key]){return !offline||key==="issues";})
+      .map(function([key,label]){
+        return "\n"+label+"\n"+(report[key].length?report[key].map(function(item){return "- "+item;}).join("\n"):"现有记录未提供充分依据。");
     })].join("\n");
   const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
   const link=document.createElement("a");
   link.href=url;
-  link.download=job.scope?.kind==="shop"?"店铺客服记录分析.txt":"客服聊天记录全量分析.txt";
+  link.download=offline?"客服聊天记录离线质检.txt":job.scope?.kind==="shop"?"店铺客服记录分析.txt":"客服聊天记录全量分析.txt";
   link.click();
   setTimeout(function(){ URL.revokeObjectURL(url); },1000);
 }
-function openOverview(requested){
+function openOverview(requested, source="ai"){
   closeOverview();
-  const mask=document.createElement("div");
+  const params=new URLSearchParams({source:source});
+  if(requested.kind==="shop") params.set("shop",requested.shop);
+  if(requested.from) params.set("from",requested.from);
+  if(requested.to) params.set("to",requested.to);
+  const statusPath="/ai/overview?"+params;
+  const title=source==="offline"?"离线质检":"客服记录分析";
+  const mask=document.createElement("div"), box=document.createElement("div");
   mask.className="imp-mask";
-  const box=document.createElement("div");
   box.className="imp-box";
   box.setAttribute("role","dialog");
-  box.setAttribute("aria-label","客服记录分析");
+  box.setAttribute("aria-label",title);
   mask.appendChild(box);
   document.body.appendChild(mask);
   overviewMask=mask;
-  let job={status:"idle"}, busy=false, requestNumber=0;
-  box.innerHTML='<div class="imp-head"><h3>客服记录分析</h3><button class="btn" data-overview="close">关闭</button></div>'
+  let job={status:"idle"}, busy=false, requestNumber=0, shownIssues=32, lastSynced;
+  box.innerHTML='<div class="imp-head"><h3>'+title+'</h3><button class="btn" data-overview="close">关闭</button></div>'
     +'<div class="imp-body" role="status">正在读取分析状态…</div>';
-
+  function render(){ renderOverview(box,job,requested,source,shownIssues); }
   async function requestStatus(path, options){
     clearTimeout(overviewTimer);
     const number=++requestNumber;
     try{
       const res=await dashboardFetch(path,options);
-      if(res.status===404) throw new Error("全量分析接口尚未加载。请完全退出并重新打开 DSH。");
+      if(res.status===404) throw new Error("分析接口尚未加载。请完全退出并重新打开 DSH。");
       const result=await res.json();
       if(!res.ok) throw new Error(result.error||("HTTP "+res.status));
       if(overviewMask!==mask||number!==requestNumber) return;
+      if(job.id!==result.id) shownIssues=32;
       job=result;
+      if(job.status==="completed"&&job.persisted&&job.id!==lastSynced){
+        lastSynced=job.id;
+        void fetchAnnotations();
+      }
     }catch(e){
       if(overviewMask!==mask||number!==requestNumber) return;
-      if(options){ toast(e.message,"err"); }
-      else if(job.status!=="running"&&job.status!=="cancelling"){ job={status:"failed",error:e.message}; }
+      if(options) toast(e.message,"err");
+      else if(job.status!=="running"&&job.status!=="cancelling") job={status:"failed",error:e.message};
     }
-    renderOverview(box,job,requested);
-    if(job.status==="running"||job.status==="cancelling"||options){
-      overviewTimer=setTimeout(function(){ void requestStatus("/ai/overview"); },1500);
+    render();
+    if(job.status==="running"||job.status==="cancelling"||(options&&source==="ai")){
+      overviewTimer=setTimeout(function(){ void requestStatus(statusPath); },1500);
     }
   }
 
@@ -1571,7 +1605,8 @@ function openOverview(requested){
     if(action==="close"){ closeOverview(); return; }
     if(action==="settings"){ closeOverview(); await openAiDialog(); return; }
     if(action==="download"){ if(job.report) downloadOverview(job); return; }
-    if(action==="review"){ await openReviewDialog(job,Number(button.dataset.issue)); return; }
+    if(action==="review"){ openReviewDialog(job,Number(button.dataset.issue)); return; }
+    if(action==="more"){ shownIssues+=32; render(); return; }
     if(busy) return;
     busy=true;
     button.disabled=true;
@@ -1580,15 +1615,25 @@ function openOverview(requested){
         await requestStatus("/ai/overview/cancel",{method:"POST"});
         return;
       }
+      if(action==="saved"){
+        await requestStatus(statusPath+"&saved=1");
+        if(job.status==="idle") toast("暂无已保存报告。","err");
+        return;
+      }
+      const options={method:"POST",headers:{"Content-Type":"application/json"}};
+      if(source==="offline"){
+        options.body=JSON.stringify({recordsVersion:recordsVersion,scope:requested,gapMinutes:state.gap});
+        await requestStatus("/ai/overview/offline",options);
+        return;
+      }
       if(!AI_STATUS.enabled||!AI_STATUS.provider||!AI_STATUS.model){
         toast("请先在「AI 设置」中启用 AI 并保存 Provider 和 Model。","err");
         return;
       }
-      const query=requested.kind==="shop"?"?"+new URLSearchParams({shop:requested.shop,from:requested.from,to:requested.to}):"";
-      const response=await dashboardFetch("/ai/overview/plan"+query);
+      const response=await dashboardFetch("/ai/overview/plan?"+params);
       if(overviewMask!==mask) return;
-      if(!response.ok) throw new Error(response.status===404?"请重启 DSH 后再分析。":"无法读取分析计划。");
       const plan=await response.json();
+      if(!response.ok) throw new Error(response.status===404?"请重启 DSH 后再分析。":plan.error||"无法读取分析计划。");
       if(JSON.stringify(plan.scope)!==JSON.stringify(requested)){
         throw new Error("新版分析接口尚未加载。请完全退出并重新打开 DSH。");
       }
@@ -1599,18 +1644,21 @@ function openOverview(requested){
       if(!confirm("分析范围："+overviewScopeLabel(plan.scope)+"。将向 "+plan.provider+" / "+plan.model+" 发送 "+plan.records.toLocaleString()
         +" 条记录。系统会遮盖可识别的常见手机号、邮箱、带标记的单号和地址，正文仍可能包含其他个人信息。预计 "
         +plan.totalCalls+" 次模型调用。"+retryNote+"继续？")) return;
-      await requestStatus("/ai/overview",{
-        method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({recordsVersion:plan.version,provider:plan.provider,model:plan.model,maxCalls:plan.maxCalls,scope:plan.scope}),
-      });
+      options.body=JSON.stringify({recordsVersion:plan.version,provider:plan.provider,model:plan.model,maxCalls:plan.maxCalls,scope:plan.scope});
+      await requestStatus("/ai/overview",options);
     }catch(e){ toast(e.message,"err"); }
     finally{ busy=false; button.disabled=false; }
   });
-  void requestStatus("/ai/overview");
+  void requestStatus(statusPath);
 }
 $("overviewBtn").addEventListener("click",function(){ openOverview({kind:"all"}); });
 $("shopOverviewBtn").addEventListener("click",function(){
   if(state.shop) openOverview({kind:"shop",shop:JSON.parse(state.shop),from:state.from,to:state.to});
+});
+$("offlineQualityBtn").addEventListener("click",function(){
+  const scope=state.shop?{kind:"shop",shop:JSON.parse(state.shop),from:state.from,to:state.to}
+    :state.from||state.to?{kind:"all",from:state.from,to:state.to}:{kind:"all"};
+  openOverview(scope,"offline");
 });
 
 /* ---------- 质检复核与周报 ---------- */
@@ -1638,9 +1686,8 @@ function makeQualityDialog(title, render){
   }).catch(function(error){ body.textContent=error.message; });
 }
 function sessionInAnalysisScope(session,scope){
-  if(scope?.kind!=="shop") return true;
-  if(session.shop!==scope.shop) return false;
-  if(!scope.from&&!scope.to) return true;
+  if(scope?.kind==="shop"&&session.shop!==scope.shop) return false;
+  if(!scope?.from&&!scope?.to) return true;
   return session.msgs.some(function(r){
     const day=recordDate(r.time);
     return day&&(!scope.from||day>=scope.from)&&(!scope.to||day<=scope.to);
@@ -1651,12 +1698,16 @@ async function qualitySessionKey(session){
   const digest=await crypto.subtle.digest("SHA-256",bytes);
   return Array.from(new Uint8Array(digest),function(byte){return byte.toString(16).padStart(2,"0");}).join("");
 }
-function openReviewDialog(job,index){
-  const issue=job.report?.issues[index];
-  if(!issue||!job.reviewIds?.[index]) return;
+function openReviewDialog(job,index,reviewId,onSave){
+  const id=reviewId||job?.reviewIds?.[index];
+  if(!id) return;
   makeQualityDialog("复核发现",function(body,data,close){
-    const existing=data.reviews[job.reviewIds[index]];
-    const sessions=getAllSessions().filter(function(s){return sessionInAnalysisScope(s,job.scope);});
+    const existing=data.reviews[id], finding=job?.findings?.[index];
+    const issue=existing?.issue??job?.report?.issues[index];
+    if(!issue){ body.textContent="这条复核记录已不存在。"; return; }
+    const scope=existing?.scope??job.scope;
+    const available=job?.gapMinutes&&job.gapMinutes!==state.gap?buildSessions(DATA,job.gapMinutes):getAllSessions();
+    const sessions=available.filter(function(s){return sessionInAnalysisScope(s,scope);});
     body.innerHTML='<p>'+esc(issue)+'</p><div class="imp-map">'
       +'<div class="imp-field"><label for="reviewDecision">复核结果</label><select id="reviewDecision">'
       +'<option value="">请选择</option><option value="confirmed">确认问题</option><option value="rejected">驳回</option><option value="insufficient">证据不足</option></select></div>'
@@ -1671,10 +1722,14 @@ function openReviewDialog(job,index){
     const decision=body.querySelector("#reviewDecision"), category=body.querySelector("#reviewCategory");
     const select=body.querySelector("#reviewSessions"), save=body.querySelector("#saveReview"), feedback=body.querySelector("#reviewFeedback");
     decision.value=existing?.decision||"";
-    category.value=existing?.category||"";
+    category.value=existing?.category||finding?.category||"";
     Promise.all(sessions.map(qualitySessionKey)).then(function(keys){
-      const selected=new Set(existing?.sessions||[]);
-      select.innerHTML=sessions.map(function(session,i){
+      const selected=new Set(existing?.sessions??(finding?[finding.sessionKey]:[]));
+      const available=new Set(keys);
+      const fixed=Array.from(selected).filter(function(key){return !available.has(key);}).map(function(key){
+        return '<option value="'+esc(key)+'" selected>之前关联的会话 · 当前记录中不可定位</option>';
+      }).join("");
+      select.innerHTML=fixed+sessions.map(function(session,i){
         return '<option value="'+keys[i]+'"'+(selected.has(keys[i])?" selected":"")+'>'+esc(shopLabel(session.shop)+" · "+session.consumerId+" · "+(session.start||"无时间"))+'</option>';
       }).join("");
       select.disabled=false;
@@ -1686,7 +1741,7 @@ function openReviewDialog(job,index){
       try{
         const response=await dashboardFetch("/ai/reviews",{
           method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({jobId:job.id,index:index,decision:decision.value,category:category.value,
+          body:JSON.stringify({jobId:job?.id,index:index,reviewId:reviewId,decision:decision.value,category:category.value,
             sessions:Array.from(select.selectedOptions,function(option){return option.value;}),
             baseReviewedAt:existing?.reviewedAt||""}),
         });
@@ -1694,6 +1749,7 @@ function openReviewDialog(job,index){
         if(!response.ok||!data.ok) throw new Error(data.error||"保存失败。");
         await fetchAnnotations();
         close();
+        if(onSave) onSave(data.review);
         toast("质检复核已保存。","ok");
       }catch(error){ feedback.textContent=error.message; }
       finally{ save.disabled=false; }
@@ -1705,15 +1761,21 @@ function qualityWeekStart(){
   day.setDate(day.getDate()-((day.getDay()+6)%7));
   return fmt(day);
 }
-function summarizeQualityWeek(reviews,from,shop){
+function confirmedQualityEntries(reviews,from,shop){
   const start=new Date(from+"T00:00:00"), end=new Date(start);
   end.setDate(end.getDate()+7);
+  return reviews.filter(function(review){
+    const date=new Date(review.confirmedAt||review.reviewedAt);
+    return review.decision==="confirmed"&&date>=start&&date<end
+      &&(shop===null||(review.scope?.kind==="shop"&&review.scope.shop===shop));
+  }).sort(function(a,b){
+    return String(b.confirmedAt||b.reviewedAt).localeCompare(String(a.confirmedAt||a.reviewedAt));
+  });
+}
+function summarizeQualityWeek(reviews,from,shop){
   const categories=new Map(), sessions=new Set();
   let confirmed=0, unlinked=0;
-  for(const review of reviews){
-    const date=new Date(review.confirmedAt||review.reviewedAt);
-    if(review.decision!=="confirmed"||!(date>=start&&date<end)) continue;
-    if(shop!==null&&(review.scope?.kind!=="shop"||review.scope.shop!==shop)) continue;
+  for(const review of confirmedQualityEntries(reviews,from,shop)){
     confirmed++;
     if(!review.sessions.length) unlinked++;
     review.sessions.forEach(function(id){sessions.add(id);});
@@ -1735,7 +1797,9 @@ function openQualityStats(){
     shop.value=state.shop;
     function update(){
       if(!day.value){ summary.textContent="请选择周起始日期。"; return; }
-      const result=summarizeQualityWeek(entries,day.value,shop.value?JSON.parse(shop.value):null);
+      const selected=shop.value?JSON.parse(shop.value):null;
+      const result=summarizeQualityWeek(entries,day.value,selected);
+      const details=confirmedQualityEntries(entries,day.value,selected);
       const lastDay=new Date(day.value+"T00:00:00");
       lastDay.setDate(lastDay.getDate()+6);
       summary.innerHTML='<p>'+esc(day.value)+' 至 '+esc(fmt(lastDay))+'</p>'
@@ -1743,8 +1807,23 @@ function openQualityStats(){
         +(result.unlinked?" · "+result.unlinked+" 个问题未关联会话":"")+'</div>'
         +(result.categories.length?'<table class="imp-table"><thead><tr><th>问题分类</th><th>已确认数</th></tr></thead><tbody>'
           +result.categories.map(function([label,n]){return '<tr><td>'+esc(label)+'</td><td>'+n+'</td></tr>';}).join("")+'</tbody></table>'
-          :'<p>本周还没有已确认的问题。</p>');
+          :'<p>本周还没有已确认的问题。</p>')
+        +(details.length?'<details class="shop-column"><summary>查看已确认明细</summary><ul>'
+          +details.map(function(entry){
+            return '<li><b>'+esc(entry.category)+'</b> · '+(entry.source==="offline"?"离线规则":"AI")
+              +' · '+esc(overviewScopeLabel(entry.scope))+'<p>'+esc(entry.issue)+'</p>'
+              +'<button class="btn" data-week-review="'+esc(entry.id)+'">修改复核</button></li>';
+          }).join("")+'</ul></details>':"");
     }
+    summary.addEventListener("click",function(event){
+      const target=event.target.closest("[data-week-review]");
+      if(!target) return;
+      openReviewDialog(null,0,target.dataset.weekReview,function(review){
+        const index=entries.findIndex(function(entry){return entry.id===review.id;});
+        if(index!==-1) entries[index]=review;
+        update();
+      });
+    });
     day.addEventListener("change",update);
     shop.addEventListener("change",update);
     update();
@@ -1894,7 +1973,7 @@ $("clearDataBtn").addEventListener("click",async function(){
   if(!DATA.length&&!Object.keys(ANN).length){ toast("当前已经是空白数据。","ok"); return; }
   if(!confirm("确定清空全部 "+DATA.length.toLocaleString()+" 条聊天记录与质检标注？已有内容会保留在本机轮转备份中。")) return;
   if(DATA.length&&!(await saveRecords([], {allowShrink:true}))) return;
-  const annotationsCleared=!Object.keys(ANN).length||await saveAnnotations({});
+  const annotationsCleared=await fetchAnnotations()&&(!Object.keys(ANN).length||await saveAnnotations({}));
   renderAll();
   toast(annotationsCleared?"聊天记录和质检标注均已清空。":"聊天记录已清空，质检标注清空失败。",annotationsCleared?"ok":"err");
 });
@@ -2171,7 +2250,7 @@ function csvSafe(v){
 // </parse-core>
 
 (async function init(){
-  await Promise.all([fetchRecords(),fetchAnnotations(),fetchSensitive(),fetchAiStatus(),fetchShops().catch(function(){})]);
+  await Promise.all([fetchRecords(),fetchAnnotations(),fetchSensitive(),fetchAiPreferences(),fetchShops().catch(function(){})]);
   state.sensitiveOnly=sensitiveCompiled().length>0;
   renderAll();
 })();
