@@ -19,6 +19,7 @@ const records = [
 
 function setup({ stream, rows = records, enabled = true } = {}) {
   const sent = []
+  let annotations = {}
   const llm = {
     async *stream(options) {
       sent.push(options)
@@ -30,6 +31,8 @@ function setup({ stream, rows = records, enabled = true } = {}) {
     PREFIX: '/dsh-chat-inspector',
     readSettings: () => ({ ai: { enabled, provider: 'mock', model: 'test-model', maxTokens: 800 } }),
     readRecords: () => rows,
+    readAnnotations: () => annotations,
+    writeAnnotations: (value) => { annotations = value },
     versionOf: (input) => 'records-' + input.length,
     sameOrigin: (req) => req.local === true,
     readJson: async (req) => req.input,
@@ -37,7 +40,7 @@ function setup({ stream, rows = records, enabled = true } = {}) {
   })
   async function request(method, path = '', input, local = true) {
     const res = {}
-    const url = new URL('http://localhost/dsh-chat-inspector/ai/overview' + path)
+    const url = new URL('http://localhost/dsh-chat-inspector/ai' + (path === '/reviews' ? path : '/overview' + path))
     assert.equal(await routes({ method, input, local }, res, url), true)
     return res.output
   }
@@ -207,4 +210,43 @@ test('全量分析按店铺区分相同消费者 ID，不上传店铺名称', ()
   assert.match(batches[0], /消息 #1 \| 客户 1/)
   assert.match(batches[0], /消息 #2 \| 客户 2/)
   assert.doesNotMatch(batches[0], /甲店|乙店/)
+})
+
+test('店铺和日期限制计划及实际发送范围，常见个人标识在发送前遮盖', async () => {
+  const { request, sent } = setup({
+    rows: [
+      { consumerId: 'same', shop: '甲店', time: '2026/12/10 10:00:00', content: '审核样例 13800001234 user@example.test，订单号 AB123456；收货地址：合成测试路1号。' },
+      { consumerId: 'same', shop: '甲店', time: '2026-12-11 10:00:00', content: '日期范围外' },
+      { consumerId: 'same', shop: '乙店', time: '2026-12-10T10:00:00+08:00', content: '其他店铺' },
+    ],
+  })
+  const params = new URLSearchParams({ shop: '甲店', from: '2026-12-10', to: '2026-12-10' })
+  const { value: plan } = await request('GET', '/plan?' + params)
+  assert.equal(plan.records, 1)
+  assert.equal((await request('POST', '', { ...confirmation, recordsVersion: plan.version, scope: plan.scope })).status, 202)
+  const job = await awaitStatus(request, (value) => value.status === 'completed')
+  assert.deepEqual(job.scope, { kind: 'shop', shop: '甲店', from: '2026-12-10', to: '2026-12-10' })
+  assert.equal(job.records, 1)
+  const sentText = sent[0].messages[0].content[0].text
+  assert.match(sentText, /审核样例.*手机号已隐去.*邮箱已隐去.*单号已隐去.*地址已隐去/)
+  assert.doesNotMatch(sentText, /其他店铺|日期范围外|13800001234|user@example.test|AB123456|合成测试路/)
+  const invalid = { ...plan.scope, from: '2026-12-30' }
+  assert.equal((await request('POST', '', { ...confirmation, recordsVersion: plan.version, scope: invalid })).status, 400)
+})
+
+test('人工复核只保存有效报告的结论、类别和去重会话，拦截旧窗口', async () => {
+  const { request, invalidate } = setup()
+  assert.equal((await request('POST', '', confirmation)).status, 202)
+  const job = await awaitStatus(request, (value) => value.status === 'completed')
+  const ref = 'a'.repeat(64)
+  const input = { jobId: job.id, index: 0, decision: 'confirmed', category: '反复追问未解决', sessions: [ref, ref], baseReviewedAt: '' }
+  assert.equal((await request('POST', '/reviews', input, false)).status, 403)
+  assert.equal((await request('POST', '/reviews', { ...input, jobId: 'obsolete' })).status, 409)
+  const saved = await request('POST', '/reviews', input)
+  assert.equal(saved.status, 200)
+  assert.equal(saved.value.review.id, job.reviewIds[0])
+  assert.deepEqual(saved.value.review.sessions, [ref])
+  assert.equal((await request('POST', '/reviews', input)).status, 409)
+  invalidate()
+  assert.deepEqual((await request('GET', '/reviews')).value.reviews[saved.value.review.id], saved.value.review)
 })

@@ -46,7 +46,7 @@ dsh plugin --profile web add github:boonelueng/chat-record-dashboard
 | 文件 | 内容 |
 |---|---|
 | `records.json` | 聊天记录 |
-| `annotations.json` | 质检标注与 AI 分析结果 |
+| `annotations.json` | 质检标注、人工复核与已保存的会话 AI 结果 |
 | `sensitive.json` | 敏感词表 |
 | `shops.json` | 导入前可选的预设店铺名单 |
 | `settings.json` | AI 配置（开关 / provider / model / maxTokens） |
@@ -68,6 +68,13 @@ dsh plugin --profile web add github:boonelueng/chat-record-dashboard
 - 未开启时 `/ai/analyze` 直接返回 403。已保存的结果随质检标注保留。
 - provider / model 在插件面板「AI 设置」中选择，可随时切换；配置存本机，不上传。
 - **每次分析都会消耗上游模型额度**，请自行权衡。
+
+## 按店铺质检与周报
+
+- 在筛选区选店并设置起止日期，再点「分析当前店铺」。确认框会显示范围、记录数和预计模型调用次数。顶栏「分析全部记录」仍以全部数据为范围。
+- 发送前会遮盖常见格式的手机号、邮箱，以及带标记的地址和单号。聊天正文还可能包含规则无法识别的个人信息。
+- 报告里的「客服问题或风险」可逐条复核，选择确认、驳回或证据不足，并设置问题类别。可以关联会话，供周报对涉及会话去重。
+- 「质检周报」按确认日期统计连续七天内的人工确认结果。店铺筛选只统计来自该店铺分析的复核，未关联会话的问题会单独显示数量。复核记录随质检标注保存和恢复。
 
 ## 客服聊天分析 Skill
 

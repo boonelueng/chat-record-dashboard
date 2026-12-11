@@ -171,3 +171,21 @@ test('相同 ID 和内容在不同店铺形成不同会话与标注键，旧标�
   assert.deepEqual(selected, ['甲店'])
   assert.deepEqual(exported, [{ shop: '甲店', content: '退款' }])
 })
+
+test('周报只数当周指定店铺的人工确认，跨问题去重已关联会话', () => {
+  const run = dashboard()
+  const output = run(`(() => {
+    const review=(decision,shop,sessions,category,reviewedAt=new Date(2026,11,10,12).toISOString()) => ({
+      decision, scope:{kind:'shop',shop}, sessions, category, reviewedAt
+    });
+    return JSON.stringify(summarizeQualityWeek([
+      review('confirmed','甲店',['a','b'],'承诺未兑现'),
+      review('confirmed','甲店',['a'],'承诺未兑现'),
+      review('confirmed','甲店',[],'其他'),
+      review('rejected','甲店',['c'],'其他'),
+      review('confirmed','乙店',['d'],'其他'),
+      review('confirmed','甲店',['e'],'其他',new Date(2026,11,14,0).toISOString()),
+    ], '2026-12-07','甲店'));
+  })()`)
+  assert.deepEqual(JSON.parse(output), { confirmed:3, sessions:2, unlinked:1, categories:[['承诺未兑现',2],['其他',1]] })
+})
