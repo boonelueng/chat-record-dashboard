@@ -216,6 +216,7 @@ header.top h1 .dot{color:var(--primary)}
       <span class="src-badge" id="srcBadge" role="status">正在读取本机数据…</span>
       <button class="btn primary" id="importBtn" disabled>＋ 追加导入表格</button>
       <button class="btn" id="exportBtn" title="导出当前数据为 CSV / JSON">⭳ 导出</button>
+      <button class="btn" id="shopsBtn">管理店铺</button>
       <button class="btn" id="sensBtn" title="管理敏感词并查看命中统计">⚠ 敏感词</button>
       <button class="btn primary" id="overviewBtn">✦ 分析全部记录</button>
       <button class="btn" id="aiBtn">AI 设置</button>
@@ -285,6 +286,7 @@ let annVersion = "";     // 服务端 annotations 版本
 let annSaving = false;
 let recordsSaving = false;
 let sessionCache = null;
+let SHOPS = [], shopsVersion = "";
 let restoring = false;
 const state = { shop:"", consumerId:"", from:"", to:"", sender:"", keyword:"", type:"", kind:"", annTag:"", sensitiveOnly:false, gap:30, sessionId:"", limit:200 };
 
@@ -515,7 +517,12 @@ function shopOf(r){ return String(r.shop??"").trim(); }
 function shopLabel(shop){ return shop||"未归属店铺"; }
 function shopMatches(r){ return !state.shop||JSON.stringify(shopOf(r))===state.shop; }
 function shopNames(){
-  return Array.from(new Set(DATA.map(shopOf))).sort(function(a,b){ return shopLabel(a).localeCompare(shopLabel(b),"zh-CN"); });
+  return Array.from(new Set([...SHOPS,...DATA.map(shopOf)])).sort(function(a,b){ return shopLabel(a).localeCompare(shopLabel(b),"zh-CN"); });
+}
+function importShopOptions(selected){
+  return '<option value="">（未指定店铺）</option>'+shopNames().filter(Boolean).map(function(shop){
+    return '<option value="'+esc(shop)+'"'+(shop===selected?" selected":"")+'>'+esc(shop)+'</option>';
+  }).join("");
 }
 function customerKey(r){ return JSON.stringify([shopOf(r),r.consumerId]); }
 function sig(r){
@@ -925,10 +932,10 @@ function renderImportPreview(){
   p.box.innerHTML='<div class="imp-head"><div><h3>导入预览</h3><div class="imp-file">'+esc(p.fileName)+' · 共 '+(p.rows.length-1).toLocaleString()+' 行数据</div></div>'
     +'<button class="btn" data-act="cancel">关闭</button></div>'
     +'<div class="imp-body">'
-    +'<div class="imp-sec imp-map"><div class="imp-field"><label for="importShop">默认店铺</label>'
-    +'<input id="importShop" type="text" list="importShopNames" placeholder="例如：淘宝 · 某某旗舰店" value="'+esc(p.defaultShop)+'">'
-    +'<datalist id="importShopNames">'+shopNames().filter(Boolean).map(function(shop){return '<option value="'+esc(shop)+'"></option>';}).join("")+'</datalist>'
-    +'<div class="exp-note">单店文件填写店铺名。混合文件在列映射里选择店铺列。空白行店铺使用默认店铺，仍为空则归入「未归属店铺」。</div></div></div>'
+    +'<div class="imp-sec imp-map"><div class="imp-field"><label for="importShop">导入到店铺</label>'
+    +'<select id="importShop">'+importShopOptions(p.defaultShop)+'</select>'
+    +'<div><button type="button" class="btn" data-act="shops">管理店铺</button></div>'
+    +'<div class="exp-note">单店文件在这里选店。混合文件用下方的店铺列，店铺列为空的记录使用这里的选择。</div></div></div>'
     +'<div class="imp-sec"><h4>列映射 <span class="imp-n">— 自动识别结果，可手动纠正</span></h4><div class="imp-map">'+mapHtml+'</div></div>'
     +'<div class="imp-sec"><h4>数据预览 <span class="imp-n">— 前 5 行</span></h4>'+tableHtml+'</div>'
     +'<div class="imp-sec">'+okHtml+'</div>'
@@ -937,7 +944,7 @@ function renderImportPreview(){
     +'<div class="imp-foot"><button class="btn" data-act="cancel">取消</button>'
     +'<button class="btn primary" data-act="confirm"'+(missingRequired.length||!ok.length?" disabled":"")+'>确认导入 '+ok.length.toLocaleString()+' 条</button></div>';
 
-  p.box.querySelector("#importShop").addEventListener("input",function(){ p.defaultShop=this.value; });
+  p.box.querySelector("#importShop").addEventListener("change",function(){ p.defaultShop=this.value; });
   // 列映射变更 → 重新计算
   Array.prototype.forEach.call(p.box.querySelectorAll("select[data-field]"),function(sel){
     sel.addEventListener("change",function(){
@@ -951,6 +958,7 @@ function renderImportPreview(){
       const act=btn.dataset.act;
       if(act==="cancel"){ closeImportPreview(); return; }
       if(act==="dlbad"){ downloadBadRows(p); return; }
+      if(act==="shops"){ await openShopDialog(); return; }
       if(act==="confirm"){ await confirmImport(p); }
     });
   });
@@ -1162,6 +1170,74 @@ function doExport(){
   toast("已导出 "+rows.length.toLocaleString()+" 行 → "+name,"ok");
 }
 $("exportBtn").addEventListener("click",openExportDialog);
+
+/* ---------- 店铺名单 ---------- */
+async function fetchShops(){
+  const response=await dashboardFetch("/shops");
+  if(!response.ok) throw new Error(response.status===404?"新店铺接口尚未加载，请完全退出并重新打开 DSH。":"无法读取店铺名单。");
+  const payload=await response.json();
+  if(!Array.isArray(payload.shops)||typeof payload.version!=="string") throw new Error("店铺名单格式无效。");
+  SHOPS=payload.shops;
+  shopsVersion=payload.version;
+}
+let shopMask=null;
+async function openShopDialog(){
+  if(shopMask) return;
+  const mask=document.createElement("div"), box=document.createElement("div");
+  mask.className="imp-mask";
+  box.className="imp-box";
+  box.setAttribute("role","dialog");
+  box.setAttribute("aria-label","管理店铺");
+  mask.appendChild(box);
+  document.body.appendChild(mask);
+  shopMask=mask;
+  let saving=false;
+  function close(){ if(!saving){ mask.remove(); shopMask=null; } }
+  box.innerHTML='<div class="imp-head"><div><h3>管理店铺</h3><div class="imp-file">每行填一个店铺名。保存后，导入前可以直接选店。</div></div>'
+    +'<button class="btn" data-shop-act="close">关闭</button></div>'
+    +'<div class="imp-body"><label for="shopListInput">店铺名单</label>'
+    +'<textarea id="shopListInput" rows="7" style="display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:8px" placeholder="淘宝 · 甲旗舰店\n京东 · 乙旗舰店" disabled></textarea>'
+    +'<p class="exp-note">已有记录的店铺名称仍会显示。</p>'
+    +'<p role="status" class="exp-note" id="shopListStatus"></p></div>'
+    +'<div class="imp-foot"><button class="btn primary" data-shop-act="save" disabled>保存店铺</button></div>';
+  const input=box.querySelector("#shopListInput"), status=box.querySelector("#shopListStatus");
+  const save=box.querySelector('[data-shop-act="save"]');
+  box.querySelector('[data-shop-act="close"]').addEventListener("click",close);
+  mask.addEventListener("click",function(event){ if(event.target===mask) close(); });
+  try{
+    await fetchShops();
+    input.value=SHOPS.join("\n");
+    input.disabled=false;
+    save.disabled=false;
+  }catch(error){ status.textContent=error.message; }
+  save.addEventListener("click",async function(){
+    if(saving) return;
+    saving=true;
+    save.disabled=true;
+    try{
+      const response=await dashboardFetch("/shops",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({shops:input.value.split(/\r?\n/),baseVersion:shopsVersion}),
+      });
+      const payload=await response.json();
+      if(response.status===409) throw new Error("另一窗口已更新名单。请关闭后重新打开「管理店铺」。");
+      if(!response.ok||!payload.ok) throw new Error(payload.error||"保存店铺失败。");
+      SHOPS=payload.shops;
+      shopsVersion=payload.version;
+      saving=false;
+      close();
+      if(pendingImport){
+        if(!shopNames().includes(pendingImport.defaultShop)) pendingImport.defaultShop="";
+        renderImportPreview();
+      }
+      renderAll();
+      toast("店铺名单已保存。","ok");
+    }catch(error){ status.textContent=error.message; }
+    finally{ saving=false; save.disabled=false; }
+  });
+}
+$("shopsBtn").addEventListener("click",openShopDialog);
 
 /* ---------- 敏感词管理 ---------- */
 const SENS_STATE={ mask:null, box:null, draft:[] };
@@ -1728,7 +1804,7 @@ const ALIAS={
   time:["发送时间","时间","日期","创建时间","消息时间","发送日期","会话时间","time","date","createdat","timestamp","sendtime"]
 };
 // 列映射字段的中文显示名
-const FIELD_LABELS={shop:"店铺",consumerId:"消费者ID",account:"消费者账号",sender:"发送方",type:"消息类型",content:"消息内容",file:"文件/附件",time:"发送时间"};
+const FIELD_LABELS={shop:"店铺列",consumerId:"消费者ID",account:"消费者账号",sender:"发送方",type:"消息类型",content:"消息内容",file:"文件/附件",time:"发送时间"};
 const REQUIRED_FIELDS=["consumerId"];
 
 /**
@@ -1928,7 +2004,7 @@ function csvSafe(v){
 // </parse-core>
 
 (async function init(){
-  await Promise.all([fetchRecords(),fetchAnnotations(),fetchSensitive(),fetchAiStatus()]);
+  await Promise.all([fetchRecords(),fetchAnnotations(),fetchSensitive(),fetchAiStatus(),fetchShops().catch(function(){})]);
   state.sensitiveOnly=sensitiveCompiled().length>0;
   renderAll();
 })();

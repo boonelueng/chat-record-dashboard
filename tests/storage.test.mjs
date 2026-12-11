@@ -115,3 +115,17 @@ test('备份轮转失败时保留可读的主文件', async (t) => {
   assert.equal((await app.write('records', { records: [], baseVersion: saved.version })).status, 500)
   assert.deepEqual(JSON.parse(await readFile(app.data('records.json'), 'utf8')), [record])
 })
+
+test('店铺名单可提前保存并去重，读取提供持久版本，旧窗口无法覆盖', async (t) => {
+  const app = await withDashboard(t)
+  const { shops, version } = await (await app.read('shops')).json()
+  assert.deepEqual(shops, [])
+  const response = await app.write('shops', { shops: [' 甲店 ', '乙店', '甲店', ''], baseVersion: version })
+  assert.equal(response.status, 200)
+  const saved = await response.json()
+  assert.deepEqual(saved.shops, ['甲店', '乙店'])
+  assert.deepEqual(JSON.parse(await readFile(app.data('shops.json'), 'utf8')), saved.shops)
+  assert.deepEqual(await (await app.read('shops')).json(), { shops: saved.shops, version: saved.version })
+  assert.equal((await app.write('shops', { shops: [], baseVersion: version })).status, 409)
+  assert.equal((await (await app.read('records')).json()).count, 0)
+})

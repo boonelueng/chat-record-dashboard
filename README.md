@@ -21,7 +21,7 @@
 
 ## 按店铺查看
 
-- 单店文件在「导入预览」填写默认店铺。建议使用固定的「平台 · 店名」，后续导入可从已有店铺中选同一个名字。
+- 在顶栏「管理店铺」提前填写店铺名单，每行一个。单店文件在导入预览的「导入到店铺」下拉框选店。建议使用固定的「平台 · 店名」。
 - 混合文件在「列映射」选择店铺列。该列有值时优先使用文件中的店铺，空值行使用默认店铺。
 - 「店铺」下拉框可以切换查看会话、时间线、统计图表和当前筛选导出。旧数据归入「未归属店铺」，不同店铺的相同消费者 ID 分开处理。
 
@@ -48,6 +48,7 @@ dsh plugin --profile web add github:boonelueng/chat-record-dashboard
 | `records.json` | 聊天记录 |
 | `annotations.json` | 质检标注与 AI 分析结果 |
 | `sensitive.json` | 敏感词表 |
+| `shops.json` | 导入前可选的预设店铺名单 |
 | `settings.json` | AI 配置（开关 / provider / model / maxTokens） |
 
 写入保障：
