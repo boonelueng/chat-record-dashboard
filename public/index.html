@@ -1354,10 +1354,11 @@ function renderOverview(box, job){
     completed:"全量分析完成。",
   };
   const coverage=Number.isInteger(job.records)
-    ? "覆盖 "+job.records.toLocaleString()+" 条记录 · "+job.customers.toLocaleString()+" 位客户 · "+job.model
+    ? (job.status==="completed"?"覆盖 ":"计划覆盖 ")+job.records.toLocaleString()+" 条记录 · "+job.customers.toLocaleString()+" 位客户 · "+job.model
     : "";
-  const progress=active?'<progress class="overview-progress" aria-label="全量分析进度" max="'+job.totalCalls+'" value="'+job.completedCalls+'"></progress>'
-    +'<div class="exp-note">已分析 '+job.completedBatches+' / '+job.batches+' 批 · 模型请求 '+job.completedCalls+' / '+job.totalCalls+'</div>':"";
+  const progress=(active?'<progress class="overview-progress" aria-label="全量分析进度" max="'+job.totalCalls+'" value="'+job.completedCalls+'"></progress>':"")
+    +(Number.isInteger(job.batches)?'<div class="exp-note">已完成 '+job.completedBatches+' / '+job.batches+' 批'
+      +(Number.isInteger(job.attemptedCalls)?" · 已发起 "+job.attemptedCalls+" 次模型调用":"")+'</div>':"");
   let report="";
   if(job.status==="completed"&&job.report){
     report='<div class="overview-report"><h4>总体概况</h4><p>'+esc(job.report.summary)+'</p>'
@@ -1456,11 +1457,13 @@ function openOverview(){
       if(!plan.records||plan.version!==recordsVersion){
         throw new Error("聊天记录已更新，请刷新页面后重试。");
       }
+      const retryLimit=(plan.maxCalls??plan.totalCalls)-plan.totalCalls;
+      const retryNote=retryLimit>0?"若返回格式不合格，整个任务最多额外尝试 "+retryLimit+" 次。":"";
       if(!confirm("将向 "+plan.provider+" / "+plan.model+" 发送全部 "+plan.records.toLocaleString()
-        +" 条记录的消息正文、发送方、时间和类型。预计 "+plan.totalCalls+" 次模型调用，会消耗上游额度。继续？")) return;
+        +" 条记录的消息正文、发送方、时间和类型。预计 "+plan.totalCalls+" 次模型调用。"+retryNote+"调用会消耗上游额度。继续？")) return;
       await requestStatus("/ai/overview",{
         method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({recordsVersion:plan.version,provider:plan.provider,model:plan.model}),
+        body:JSON.stringify({recordsVersion:plan.version,provider:plan.provider,model:plan.model,maxCalls:plan.maxCalls}),
       });
     }catch(e){ toast(e.message,"err"); }
     finally{ busy=false; button.disabled=false; }
