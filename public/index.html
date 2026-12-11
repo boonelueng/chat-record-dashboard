@@ -181,6 +181,9 @@ header.top h1 .dot{color:var(--primary)}
 .imp-map label .req{color:var(--danger)}
 .imp-map select,.imp-map input[type="text"]{box-sizing:border-box;width:100%;border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:12px;background:#fff;color:var(--text)}
 .imp-map select.imp-missing{border-color:var(--danger);background:#fef2f2}
+.shop-column{margin-top:10px}
+.shop-column summary{font-size:12px;color:var(--muted);cursor:pointer}
+.shop-column .imp-field{margin-top:8px}
 .imp-table{width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed}
 .imp-table th,.imp-table td{border:1px solid var(--border);padding:5px 7px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .imp-table th{background:#f8fafc;color:var(--muted);font-weight:600;position:sticky;top:0}
@@ -897,15 +900,18 @@ function renderImportPreview(){
 
   const headerCells=p.rows[0]||[];
   // 列映射下拉：每个字段一个 select，选项为所有表头列
-  const mapHtml=Object.keys(FIELD_LABELS).map(function(f){
+  function fieldMapping(f){
     const isReq=REQUIRED_FIELDS.indexOf(f)!==-1;
     const cur=p.ix[f];
     const opts=['<option value="-1">（未使用）</option>'].concat(headerCells.map(function(h,i){
       return '<option value="'+i+'"'+(i===cur?" selected":"")+'>'+esc(String(h||"")||("第"+(i+1)+"列"))+'</option>';
     })).join("");
-    return '<div class="imp-field"><label>'+esc(FIELD_LABELS[f])+(isReq?' <span class="req">*必填</span>':"")+'</label>'
-      +'<select data-field="'+f+'" class="'+(cur===-1&&isReq?"imp-missing":"")+'">'+opts+'</select></div>';
-  }).join("");
+    const id="importMap-"+f;
+    return '<div class="imp-field"><label for="'+id+'">'+esc(FIELD_LABELS[f])+(isReq?' <span class="req">*必填</span>':"")+'</label>'
+      +'<select id="'+id+'" data-field="'+f+'" class="'+(cur===-1&&isReq?"imp-missing":"")+'">'+opts+'</select></div>';
+  }
+  const shopColumnOpen=p.box.querySelector("#shopColumnMapping")?.open??(p.ix.shop>=0);
+  const mapHtml=Object.keys(FIELD_LABELS).filter(function(f){ return f!=="shop"; }).map(fieldMapping).join("");
 
   // 前 5 行预览表
   const previewRows=p.rows.slice(1,6);
@@ -935,7 +941,9 @@ function renderImportPreview(){
     +'<div class="imp-sec imp-map"><div class="imp-field"><label for="importShop">导入到店铺</label>'
     +'<select id="importShop">'+importShopOptions(p.defaultShop)+'</select>'
     +'<div><button type="button" class="btn" data-act="shops">管理店铺</button></div>'
-    +'<div class="exp-note">单店文件在这里选店。混合文件用下方的店铺列，店铺列为空的记录使用这里的选择。</div></div></div>'
+    +'<div class="exp-note">单店文件在这里选店。</div></div>'
+    +'<details class="shop-column" id="shopColumnMapping"'+(shopColumnOpen?' open':'')+'><summary>多店文件：按文件中的店铺列分店</summary>'
+    +fieldMapping("shop")+'<div class="exp-note">请选择文件中存有店铺名称的那一列。该列为空的记录使用上面选的店铺。</div></details></div>'
     +'<div class="imp-sec"><h4>列映射 <span class="imp-n">— 自动识别结果，可手动纠正</span></h4><div class="imp-map">'+mapHtml+'</div></div>'
     +'<div class="imp-sec"><h4>数据预览 <span class="imp-n">— 前 5 行</span></h4>'+tableHtml+'</div>'
     +'<div class="imp-sec">'+okHtml+'</div>'
