@@ -197,3 +197,14 @@ test('输出被截断且未授权重试时，报告实际失败原因及进度',
   assert.match(job.error, /第 1.*达到最大 tokens/)
   assert.equal(sent.length, 1)
 })
+
+test('全量分析按店铺区分相同消费者 ID，不上传店铺名称', () => {
+  const { batches, customers } = buildOverviewBatches([
+    { consumerId: 'same', shop: '甲店', content: '查物流' },
+    { consumerId: 'same', shop: '乙店', content: '查退款' },
+  ])
+  assert.equal(customers, 2)
+  assert.match(batches[0], /消息 #1 \| 客户 1/)
+  assert.match(batches[0], /消息 #2 \| 客户 2/)
+  assert.doesNotMatch(batches[0], /甲店|乙店/)
+})

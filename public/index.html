@@ -179,7 +179,7 @@ header.top h1 .dot{color:var(--primary)}
 .imp-map .imp-field{display:flex;flex-direction:column;gap:4px}
 .imp-map label{font-size:11px;color:var(--muted);font-weight:600}
 .imp-map label .req{color:var(--danger)}
-.imp-map select{width:100%;border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:12px;background:#fff;color:var(--text)}
+.imp-map select,.imp-map input[type="text"]{box-sizing:border-box;width:100%;border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:12px;background:#fff;color:var(--text)}
 .imp-map select.imp-missing{border-color:var(--danger);background:#fef2f2}
 .imp-table{width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed}
 .imp-table th,.imp-table td{border:1px solid var(--border);padding:5px 7px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -229,6 +229,7 @@ header.top h1 .dot{color:var(--primary)}
 
   <section class="filters">
     <div class="grid">
+      <div class="field"><label for="fShop">店铺</label><select id="fShop"><option value="">全部店铺</option></select></div>
       <div class="field"><label for="fConsumer">消费者 ID</label><select id="fConsumer"><option value="">全部消费者</option></select></div>
       <div class="field"><label for="fFrom">开始日期</label><input type="date" id="fFrom"></div>
       <div class="field"><label for="fTo">结束日期</label><input type="date" id="fTo"></div>
@@ -285,7 +286,7 @@ let annSaving = false;
 let recordsSaving = false;
 let sessionCache = null;
 let restoring = false;
-const state = { consumerId:"", from:"", to:"", sender:"", keyword:"", type:"", kind:"", annTag:"", sensitiveOnly:false, gap:30, sessionId:"", limit:200 };
+const state = { shop:"", consumerId:"", from:"", to:"", sender:"", keyword:"", type:"", kind:"", annTag:"", sensitiveOnly:false, gap:30, sessionId:"", limit:200 };
 
 function $(id){ return document.getElementById(id); }
 function dashboardFetch(path, options={}){
@@ -510,11 +511,21 @@ function tagsHtml(tags){
   if(!tags||!tags.length) return "";
   return '<span class="ann-tags">'+tags.map(function(t){return '<span class="ann-tag" data-t="'+esc(t)+'">'+esc(t)+'</span>';}).join("")+'</span>';
 }
-function sig(r){ return [r.consumerId,r.sender,r.type,r.content,r.file,r.time].join("\u0001"); }
-
-function buildConsumers(){
+function shopOf(r){ return String(r.shop??"").trim(); }
+function shopLabel(shop){ return shop||"未归属店铺"; }
+function shopMatches(r){ return !state.shop||JSON.stringify(shopOf(r))===state.shop; }
+function shopNames(){
+  return Array.from(new Set(DATA.map(shopOf))).sort(function(a,b){ return shopLabel(a).localeCompare(shopLabel(b),"zh-CN"); });
+}
+function customerKey(r){ return JSON.stringify([shopOf(r),r.consumerId]); }
+function sig(r){
+  const parts=[r.consumerId,r.sender,r.type,r.content,r.file,r.time];
+  const shop=shopOf(r);
+  return shop?JSON.stringify([shop,...parts.map(function(value){ return String(value??""); })]):parts.join("\u0001");
+}
+function buildConsumers(rows){
   const map=new Map();
-  DATA.forEach(function(r){
+  rows.forEach(function(r){
     let c=map.get(r.consumerId);
     if(!c){ c={id:r.consumerId,account:r.account||"",count:0,min:"",max:""}; map.set(r.consumerId,c); }
     c.count++;
@@ -537,10 +548,15 @@ function isBroadcast(r){ return /^hy-/i.test(r.sender||"") && r.type==="消息�
 // 按消费者分组、组内按时间升序，相邻间隔超过 gap 分钟则切一个新会话
 function buildSessions(rows){
   const gapMin=Math.max(1,Number(state.gap)||30), gapMs=gapMin*60000;
-  const byCid=new Map();
-  rows.forEach(function(r){ if(!r.consumerId) return; if(!byCid.has(r.consumerId))byCid.set(r.consumerId,[]); byCid.get(r.consumerId).push(r); });
+  const byCustomer=new Map();
+  rows.forEach(function(r){
+    if(!r.consumerId) return;
+    const key=customerKey(r);
+    if(!byCustomer.has(key)) byCustomer.set(key,[]);
+    byCustomer.get(key).push(r);
+  });
   const out=[];
-  byCid.forEach(function(msgs,cid){
+  byCustomer.forEach(function(msgs){
     // Array.sort preserves import order for messages with the same timestamp.
     const sorted=msgs.map(function(r){ return {record:r,time:parseTime(r.time)}; })
       .sort(function(a,b){ return (a.time??-Infinity)-(b.time??-Infinity); });
@@ -548,7 +564,7 @@ function buildSessions(rows){
     sorted.forEach(function(entry){
       const {record:r,time:t}=entry;
       if(!cur||t==null||lastT==null||(t-lastT)>gapMs){
-        cur={consumerId:cid,account:r.account||"",msgs:[],start:r.time,end:r.time,startTime:t,broadcast:false};
+        cur={shop:shopOf(r),consumerId:r.consumerId,account:r.account||"",msgs:[],start:r.time,end:r.time,startTime:t,broadcast:false};
         out.push(cur);
       }
       cur.msgs.push(r); cur.end=r.time;
@@ -571,18 +587,19 @@ function sessionSummary(s){
   return t?(t.content||"").trim().replace(/\s+/g," ").slice(0,40):"[无文本]";
 }
 function renderStats(){
-  const times=DATA.map(function(r){return recordDate(r.time);}).filter(Boolean).sort();
+  const rows=DATA.filter(shopMatches);
+  const times=rows.map(function(r){return recordDate(r.time);}).filter(Boolean).sort();
   const senders=new Set(), types=new Set();
-  DATA.forEach(function(r){ if(r.sender)senders.add(r.sender); if(r.type)types.add(r.type); });
+  rows.forEach(function(r){ if(r.sender)senders.add(r.sender); if(r.type)types.add(r.type); });
   const min=times[0]?times[0].slice(0,10):"—";
   const max=times.length?times[times.length-1].slice(0,10):"—";
   const tagCounts=Object.create(null); let markedMsgs=0;
-  Object.keys(ANN).forEach(function(k){ const a=ANN[k]; if(!a||!Array.isArray(a.tags)||!a.tags.length) return; markedMsgs++; a.tags.forEach(function(t){tagCounts[t]=(tagCounts[t]||0)+1;}); });
+  rows.forEach(function(r){ const a=annOf(r); if(!a||!Array.isArray(a.tags)||!a.tags.length) return; markedMsgs++; a.tags.forEach(function(t){tagCounts[t]=(tagCounts[t]||0)+1;}); });
   const tagSummary=ANN_TAGS.filter(function(t){return tagCounts[t];}).map(function(t){return t+" "+tagCounts[t];}).join(" / ")||"暂无标注";
   const cards=[
-    {label:"消费者数量",value:buildConsumers().length,sub:"唯一消费者 ID"},
-    {label:"会话数量",value:getAllSessions().length.toLocaleString(),sub:"间隔 > "+state.gap+" 分钟切分"},
-    {label:"消息总数",value:DATA.length.toLocaleString(),sub:"本地已保存记录"},
+    {label:"消费者数量",value:new Set(rows.map(customerKey)).size,sub:"按店铺和消费者 ID 去重"},
+    {label:"会话数量",value:getAllSessions().filter(shopMatches).length.toLocaleString(),sub:"间隔 > "+state.gap+" 分钟切分"},
+    {label:"消息总数",value:rows.length.toLocaleString(),sub:state.shop?"当前店铺":"本地已保存记录"},
     {label:"时间范围",value:min+" ~ "+max,small:true,sub:"最早 ~ 最新记录"},
     {label:"发送方数量",value:senders.size,sub:"客服与买家账号"},
     {label:"消息类型",value:types.size,sub:Array.from(types).slice(0,4).join(" / ")||"—"},
@@ -590,7 +607,7 @@ function renderStats(){
     (function(){
       const compiled=sensitiveCompiled();
       if(!compiled.length) return {label:"敏感词命中",value:"未配置",sub:"点顶栏「⚠ 敏感词」添加"};
-      const st=countSensitive(DATA, compiled);
+      const st=countSensitive(rows, compiled);
       return {label:"敏感词命中",value:st.totalHits.toLocaleString()+" 次",sub:st.totalMsgs.toLocaleString()+" 条消息 / "+compiled.length+" 个词"};
     })()
   ];
@@ -598,9 +615,16 @@ function renderStats(){
   $("srcBadge").textContent=recordsVersion?"本机文件 · "+DATA.length.toLocaleString()+" 条":"聊天记录未加载，已暂停写入";
 }
 function renderFilterOptions(){
-  const consumers=buildConsumers(), sel=$("fConsumer"), cur=sel.value;
+  const shopSelect=$("fShop"), shops=shopNames();
+  shopSelect.innerHTML='<option value="">全部店铺</option>'+shops.map(function(shop){
+    return '<option value="'+esc(JSON.stringify(shop))+'">'+esc(shopLabel(shop))+'</option>';
+  }).join("");
+  if(state.shop&&!shops.some(function(shop){ return JSON.stringify(shop)===state.shop; })) state.shop="";
+  shopSelect.value=state.shop;
+  const consumers=buildConsumers(DATA.filter(shopMatches)), sel=$("fConsumer");
+  if(state.consumerId&&!consumers.some(function(c){ return c.id===state.consumerId; })) state.consumerId="";
   sel.innerHTML='<option value="">全部消费者</option>'+consumers.map(function(c){return '<option value="'+esc(c.id)+'">'+esc(c.id)+(c.account?"（"+esc(c.account)+"）":"")+"</option>";}).join("");
-  sel.value=cur;
+  sel.value=state.consumerId;
   $("senderList").innerHTML=Array.from(new Set(DATA.map(function(r){return r.sender;}).filter(Boolean))).sort().map(function(s){return '<option value="'+esc(s)+'"></option>';}).join("");
   const tsel=$("fType"), tcur=tsel.value;
   tsel.innerHTML='<option value="">全部类型</option>'+Array.from(new Set(DATA.map(function(r){return r.type;}).filter(Boolean))).sort().map(function(t){return '<option value="'+esc(t)+'">'+esc(t)+"</option>";}).join("");
@@ -637,7 +661,7 @@ function renderConsumerList(){
   $("consumerList").innerHTML=sessions.map(function(s){
     const active=state.sessionId===s.id;
     const tag=s.broadcast?'<span class="s-tag broadcast">营销广播</span>':'<span class="s-tag real">真实咨询</span>';
-    return '<div class="c-item'+(active?" active":"")+'" data-id="'+esc(s.id)+'"><div class="c-id">'+esc(s.consumerId)+tag+tagsHtml(sessionTags(s))+'</div>'+(s.account?'<div class="c-acc">'+esc(s.account)+'</div>':"")+'<div class="c-meta"><span>消息 <b>'+s.msgs.length+'</b></span><span>'+esc((s.start||"—").slice(0,16))+' ~ '+esc((s.end||"—").slice(0,16))+'</span></div><div class="sess-summary">'+esc(sessionSummary(s))+'</div></div>';
+    return '<div class="c-item'+(active?" active":"")+'" data-id="'+esc(s.id)+'"><div class="c-id">'+esc(s.consumerId)+tag+tagsHtml(sessionTags(s))+'</div><div class="c-acc">'+esc(shopLabel(s.shop))+'</div>'+(s.account?'<div class="c-acc">'+esc(s.account)+'</div>':"")+'<div class="c-meta"><span>消息 <b>'+s.msgs.length+'</b></span><span>'+esc((s.start||"—").slice(0,16))+' ~ '+esc((s.end||"—").slice(0,16))+'</span></div><div class="sess-summary">'+esc(sessionSummary(s))+'</div></div>';
   }).join("");
   Array.prototype.forEach.call($("consumerList").querySelectorAll(".c-item"),function(el){
     el.addEventListener("click",function(){
@@ -649,6 +673,7 @@ function renderConsumerList(){
 function getFiltered(){
   const kw=state.keyword.trim().toLowerCase(), sd=state.sender.trim().toLowerCase();
   return DATA.filter(function(r){
+    if(!shopMatches(r)) return false;
     if(state.consumerId&&r.consumerId!==state.consumerId) return false;
     if(state.from||state.to){
       const day=recordDate(r.time);
@@ -694,7 +719,7 @@ function renderTimeline(){
   const isAll=!state.consumerId;
   let html='<div class="tl-toolbar"><span class="summary">共 <b>'+visibleCount.toLocaleString()+'</b> 条 / '+sessions.length+' 个会话，当前显示 '+count.toLocaleString()+' 条 · 间隔阈值 '+state.gap+' 分钟</span></div>';
   shownSessions.forEach(function(s){
-    html+='<div class="sess-sep"><span class="sess-line"></span><span class="lbl'+(s.broadcast?" broadcast":"")+'">'+(s.broadcast?"营销广播":"会话")+' '+esc(s.consumerId)+' · '+esc((s.start||"").slice(0,16))+' · '+s.msgs.length+' 条</span>'
+    html+='<div class="sess-sep"><span class="sess-line"></span><span class="lbl'+(s.broadcast?" broadcast":"")+'">'+(s.broadcast?"营销广播":"会话")+' '+esc(s.consumerId)+' · '+esc(shopLabel(s.shop))+' · '+esc((s.start||"").slice(0,16))+' · '+s.msgs.length+' 条</span>'
       +'<span class="sess-line"></span></div>'
       +aiResultHtml(s);
     html+=s.visibleMsgs.map(function(r){
@@ -774,7 +799,7 @@ function renderAll(){
   const toggle=$("fSensitiveOnly");
   toggle.disabled=!sensitiveCompiled().length;
   toggle.checked=state.sensitiveOnly&&!toggle.disabled;
-  renderStats(); renderFilterOptions(); renderConsumerList(); renderTimeline();
+  renderFilterOptions(); renderStats(); renderConsumerList(); renderTimeline();
   if(VIEW_STATE.current==="chart") renderCharts();
 }
 $("fSensitiveOnly").addEventListener("change",function(){
@@ -783,6 +808,12 @@ $("fSensitiveOnly").addEventListener("change",function(){
   renderAll();
 });
 
+$("fShop").addEventListener("change",function(){
+  state.shop=this.value;
+  state.consumerId="";
+  state.limit=200;
+  renderAll();
+});
 function refreshFilter(k){ return function(){ state[k]=this.value; state.limit=200; state.sessionId=""; if(k==="from"||k==="to") clearQuickActive(); renderConsumerList(); renderTimeline(); if(VIEW_STATE.current==="chart") renderCharts(); }; }
 ["fConsumer","fFrom","fTo","fSender","fKeyword","fType","fKind","fAnnTag"].forEach(function(id){
   const key={fConsumer:"consumerId",fFrom:"from",fTo:"to",fSender:"sender",fKeyword:"keyword",fType:"type",fKind:"kind",fAnnTag:"annTag"}[id];
@@ -793,7 +824,7 @@ $("fGap").addEventListener("input",onGapChange);
 $("fGap").addEventListener("change",onGapChange);
 $("clearBtn").addEventListener("click",function(){
   ["fConsumer","fFrom","fTo","fSender","fKeyword","fType","fKind","fAnnTag"].forEach(function(id){$(id).value="";});
-  state.consumerId="";state.from="";state.to="";state.sender="";state.keyword="";state.type="";state.kind="";state.annTag="";state.sensitiveOnly=false;state.limit=200;
+  state.shop="";state.consumerId="";state.from="";state.to="";state.sender="";state.keyword="";state.type="";state.kind="";state.annTag="";state.sensitiveOnly=false;state.limit=200;
   clearQuickActive(); renderAll();
 });
 function clearQuickActive(){ Array.prototype.forEach.call(document.querySelectorAll(".q-btn"),function(b){b.classList.remove("active");}); }
@@ -815,7 +846,7 @@ Array.prototype.forEach.call(document.querySelectorAll(".q-btn"),function(btn){
 });
 
 /* ---------- 导入：预览 → 确认 ---------- */
-let pendingImport=null; // { fileName, rows, ix, ok, bad, mapEl }
+let pendingImport=null;
 
 $("importBtn").addEventListener("click",function(){ $("fileInput").click(); });
 $("fileInput").addEventListener("change",function(e){
@@ -837,7 +868,7 @@ $("fileInput").addEventListener("change",function(e){
 
 function openImportPreview(fileName, rows, ix){
   closeImportPreview();
-  pendingImport={ fileName:fileName, rows:rows, ix:Object.assign({},ix) };
+  pendingImport={ fileName:fileName, rows:rows, ix:Object.assign({},ix), defaultShop:"" };
 
   const mask=document.createElement("div"); mask.className="imp-mask"; mask.id="impMask";
   const box=document.createElement("div"); box.className="imp-box";
@@ -854,8 +885,8 @@ function closeImportPreview(){
 function renderImportPreview(){
   if(!pendingImport) return;
   const p=pendingImport;
-  const { ok, bad }=normalizeRowsWithMap(p.rows, p.ix);
-  p.ok=ok; p.bad=bad;
+  const { ok, bad }=normalizeRowsWithMap(p.rows, p.ix, p.defaultShop);
+  p.bad=bad;
 
   const headerCells=p.rows[0]||[];
   // 列映射下拉：每个字段一个 select，选项为所有表头列
@@ -894,6 +925,10 @@ function renderImportPreview(){
   p.box.innerHTML='<div class="imp-head"><div><h3>导入预览</h3><div class="imp-file">'+esc(p.fileName)+' · 共 '+(p.rows.length-1).toLocaleString()+' 行数据</div></div>'
     +'<button class="btn" data-act="cancel">关闭</button></div>'
     +'<div class="imp-body">'
+    +'<div class="imp-sec imp-map"><div class="imp-field"><label for="importShop">默认店铺</label>'
+    +'<input id="importShop" type="text" list="importShopNames" placeholder="例如：淘宝 · 某某旗舰店" value="'+esc(p.defaultShop)+'">'
+    +'<datalist id="importShopNames">'+shopNames().filter(Boolean).map(function(shop){return '<option value="'+esc(shop)+'"></option>';}).join("")+'</datalist>'
+    +'<div class="exp-note">单店文件填写店铺名。混合文件在列映射里选择店铺列。空白行店铺使用默认店铺，仍为空则归入「未归属店铺」。</div></div></div>'
     +'<div class="imp-sec"><h4>列映射 <span class="imp-n">— 自动识别结果，可手动纠正</span></h4><div class="imp-map">'+mapHtml+'</div></div>'
     +'<div class="imp-sec"><h4>数据预览 <span class="imp-n">— 前 5 行</span></h4>'+tableHtml+'</div>'
     +'<div class="imp-sec">'+okHtml+'</div>'
@@ -902,6 +937,7 @@ function renderImportPreview(){
     +'<div class="imp-foot"><button class="btn" data-act="cancel">取消</button>'
     +'<button class="btn primary" data-act="confirm"'+(missingRequired.length||!ok.length?" disabled":"")+'>确认导入 '+ok.length.toLocaleString()+' 条</button></div>';
 
+  p.box.querySelector("#importShop").addEventListener("input",function(){ p.defaultShop=this.value; });
   // 列映射变更 → 重新计算
   Array.prototype.forEach.call(p.box.querySelectorAll("select[data-field]"),function(sel){
     sel.addEventListener("change",function(){
@@ -933,7 +969,7 @@ function downloadBadRows(p){
   setTimeout(function(){ URL.revokeObjectURL(a.href); },1000);
 }
 async function confirmImport(p){
-  const recs=p.ok||[];
+  const { ok:recs, bad }=normalizeRowsWithMap(p.rows,p.ix,p.defaultShop);
   if(!recs.length){ toast("没有可导入的有效行。","err"); return; }
   if(!recordsVersion||recordsSaving||restoring){
     toast("当前无法导入，请确认本机记录已成功加载。","err");
@@ -945,12 +981,13 @@ async function confirmImport(p){
   if(added&&!(await saveRecords(next))) return;
   closeImportPreview();
   renderAll();
-  const badMsg=p.bad&&p.bad.length?"，跳过脏行 "+p.bad.length+" 条":"";
+  const badMsg=bad.length?"，跳过脏行 "+bad.length+" 条":"";
   toast("追加完成：新增 "+added+" 条，跳过重复 "+dup+" 条"+badMsg+"，当前共 "+DATA.length+" 条","ok");
 }
 
 /* ---------- 导出 ---------- */
 const EXPORT_COLUMNS=[
+  {key:"shop",label:"店铺"},
   {key:"consumerId",label:"消费者ID"},
   {key:"account",label:"消费者账号"},
   {key:"sender",label:"发送方"},
@@ -1681,6 +1718,7 @@ function parseJsonRows(input){
 }
 function normKey(k){return String(k||"").replace(/[\s_\-]/g,"").toLowerCase();}
 const ALIAS={
+  shop:["店铺","店铺名称","店铺名","店铺ID","商家名称","shop","shopName","shopId","store","storeName","storeId"],
   consumerId:["消费者id","消费者编号","消费者标识","买家id","买家编号","客户id","客户编号","用户id","用户编号","会话id","会话编号","consumerid","buyerid","userid","customerid","sessionid"],
   account:["消费者账号","买家账号","客户账号","账号","昵称","会员名","买家昵称","客户昵称","account","username","nickname","buyername"],
   sender:["发送方","发送者","发言人","发言者","发送人","角色","消息来源","sender","from","role","author","speaker"],
@@ -1690,7 +1728,7 @@ const ALIAS={
   time:["发送时间","时间","日期","创建时间","消息时间","发送日期","会话时间","time","date","createdat","timestamp","sendtime"]
 };
 // 列映射字段的中文显示名
-const FIELD_LABELS={consumerId:"消费者ID",account:"消费者账号",sender:"发送方",type:"消息类型",content:"消息内容",file:"文件/附件",time:"发送时间"};
+const FIELD_LABELS={shop:"店铺",consumerId:"消费者ID",account:"消费者账号",sender:"发送方",type:"消息类型",content:"消息内容",file:"文件/附件",time:"发送时间"};
 const REQUIRED_FIELDS=["consumerId"];
 
 /**
@@ -1700,7 +1738,7 @@ const REQUIRED_FIELDS=["consumerId"];
 function mapColumns(headerRow){
   const header=(headerRow||[]).map(normKey);
   function col(f){ const a=ALIAS[f].map(normKey); for(let i=0;i<header.length;i++){if(a.indexOf(header[i])!==-1)return i;} return -1; }
-  const ix={consumerId:col("consumerId"),account:col("account"),sender:col("sender"),type:col("type"),content:col("content"),file:col("file"),time:col("time")};
+  const ix={shop:col("shop"),consumerId:col("consumerId"),account:col("account"),sender:col("sender"),type:col("type"),content:col("content"),file:col("file"),time:col("time")};
   return { header, ix };
 }
 
@@ -1708,8 +1746,9 @@ function mapColumns(headerRow){
  * 按列映射把数据行转换为记录，并把脏行隔离出来。
  * @returns {{ok:Array, bad:Array<{row:number,reason:string,raw:string[]}>}}
  */
-function normalizeRowsWithMap(rows, ix){
+function normalizeRowsWithMap(rows, ix, defaultShop=""){
   const ok=[], bad=[];
+  const fallback=String(defaultShop??"").trim();
   for(let i=1;i<rows.length;i++){
     const r=rows[i];
     const get=function(k){return ix[k]>=0?String(r[ix[k]]==null?"":r[ix[k]]):"";};
@@ -1718,7 +1757,9 @@ function normalizeRowsWithMap(rows, ix){
       bad.push({row:i+1,reason:"缺少「消费者ID」",raw:r});
       continue;
     }
+    const shop=get("shop").trim()||fallback;
     ok.push({
+      ...(shop?{shop:shop}:{}),
       account:get("account").trim(),
       consumerId:cid,
       sender:get("sender").trim(),

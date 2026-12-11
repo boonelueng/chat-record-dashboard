@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { createContext, Script } from 'node:vm'
+import { buildRecordSig } from '../lib/ai.js'
 
 const source = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8')
   .split('<script>')[1].split('</script>')[0]
@@ -148,4 +149,25 @@ test('敏感词筛选保留命中会话里的上下文，排除其它会话和�
 test('在消息原文上命中敏感词后进行 HTML 转义', () => {
   const run = dashboard()
   assert.equal(run(`SENSITIVE = ['R&D']; hlAll('R&D、其它', '')`), '<mark class="hit">R&amp;D</mark>、其它')
+})
+
+test('相同 ID 和内容在不同店铺形成不同会话与标注键，旧标注键仍有效', () => {
+  const run = dashboard()
+  const raw = { consumerId: 'demo', content: '退款', time: '2026-12-10T10:00:00+08:00' }
+  const result = run(`(() => {
+    DATA = [${JSON.stringify(raw)}, { ...${JSON.stringify(raw)}, shop:'甲店' }, { ...${JSON.stringify(raw)}, shop:'乙店' }];
+    const all = getVisibleSessions().map((s) => s.shop);
+    const signatures = DATA.map(sig);
+    state.shop = JSON.stringify('甲店');
+    const selected = getVisibleSessions().map((s) => s.shop);
+    Object.assign(EXPORT_STATE,{scope:'filtered',format:'json',fields:['shop','content']});
+    return JSON.stringify({all, signatures, selected, exported:buildExportRows()});
+  })()`)
+  const { all, signatures, selected, exported } = JSON.parse(result)
+  assert.deepEqual(all.sort(), ['', '乙店', '甲店'].sort())
+  assert.equal(new Set(signatures).size, 3)
+  assert.equal(signatures[0], ['demo', '', '', '退款', '', raw.time].join('\u0001'))
+  assert.equal(signatures[1], buildRecordSig({ ...raw, shop: '甲店' }))
+  assert.deepEqual(selected, ['甲店'])
+  assert.deepEqual(exported, [{ shop: '甲店', content: '退款' }])
 })

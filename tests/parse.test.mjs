@@ -30,7 +30,7 @@ function loadParseCore() {
 const core = loadParseCore()
 
 test('标准表头：全部字段可自动识别', () => {
-  const rows = core.parseCSV('消费者账号,消费者ID,发送方,消息类型,消息内容,文件,发送时间\n小明,1001,客服,文本,你好,,2026-01-01 10:00:00')
+  const rows = core.parseCSV('店铺,消费者账号,消费者ID,发送方,消息类型,消息内容,文件,发送时间\nA店,小明,1001,客服,文本,你好,,2026-01-01 10:00:00')
   const { ix } = core.mapColumns(rows[0])
   for (const [field, index] of Object.entries(ix)) {
     assert.notEqual(index, -1, `${field} 应被识别`)
@@ -274,4 +274,12 @@ test('按类型聚合：降序统计', () => {
   assert.equal(out[0].name, '文本')
   assert.equal(out[0].count, 2)
   assert.equal(out.length, 3, '空类型应归为「未知」')
+})
+
+test('店铺列优先于默认店铺，未填写店铺的旧格式仍可导入', () => {
+  const rows = core.parseCSV('店铺名称,消费者ID,消息内容\nA店,1001,甲\n,1001,乙')
+  const { ix } = core.mapColumns(rows[0])
+  assert.equal(ix.shop, 0)
+  assert.deepEqual(core.normalizeRowsWithMap(rows, ix, ' B店 ').ok.map((row) => row.shop), ['A店', 'B店'])
+  assert.deepEqual(core.normalizeRowsWithMap(rows, ix).ok.map((row) => row.shop), ['A店', undefined])
 })
