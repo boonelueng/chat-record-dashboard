@@ -62,6 +62,12 @@ dsh plugin --profile web add github:boonelueng/chat-record-dashboard
 - provider / model 在插件面板「AI 设置」中选择，可随时切换；配置存本机，不上传。
 - **每次分析都会消耗上游模型额度**，请自行权衡。
 
+## 客服聊天分析 Skill
+
+- 仪表盘已导入记录时，从顶部点击「分析全部记录」。插件会自动使用此 Skill 的质检规则进行逐批分析和汇总。
+- 在 DSH 普通对话里，可附上要分析的 CSV 或 JSON，再输入 `/customer-chat-analysis 请分析附件里的客服聊天记录`。对话 Skill 使用该对话提供的记录。
+- 规则位于 `skills/customer-chat-analysis/SKILL.md`，随插件打包。DSH Host 启动时自动注册 Skill。更新规则文件后，完全退出并重新打开 DSH 以加载新规则。
+
 ## 结构
 
 ```

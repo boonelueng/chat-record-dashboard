@@ -18,6 +18,7 @@
   "files": [
     "lib",
     "public",
+    "skills",
     "tests",
     "cordis.patch.yml",
     "locale/*.json",

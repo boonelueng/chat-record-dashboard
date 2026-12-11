@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { setImmediate as wait } from 'node:timers/promises'
 import { test } from 'node:test'
 import { registerAiRoutes } from '../lib/ai.js'
+import { analysisRules, analysisSkill } from '../lib/analysis-skill.js'
+import { apply } from '../lib/index.js'
 import { buildOverviewBatches } from '../lib/overview.js'
 
 const report = {
@@ -81,6 +83,7 @@ test('全量预估与实际调用一致，多批完成后汇总并返回覆盖�
   assert.equal(job.completedBatches, plan.batches)
   assert.equal(job.completedCalls, plan.totalCalls)
   assert.equal(job.totalCalls, sent.length)
+  assert.ok(sent.every(({ system }) => system.includes(analysisRules)))
   assert.deepEqual(job.report, report)
   assert.ok(sent.at(-1).system.includes('汇总'))
   assert.ok(sent.at(-1).messages[0].content[0].text.includes(report.topics[0]))
@@ -123,4 +126,16 @@ test('任一批次输出无效时失败，不把部分结果标成全量报告',
   assert.equal(job.completedBatches, 0)
   assert.equal(job.report, undefined)
   assert.match(job.error, /完整的分析报告/)
+})
+
+test('插件将同一份客服分析 Skill 注册到 DSH 会话目录', () => {
+  const skills = []
+  apply({
+    inject(services, register) {
+      if (services[0] === 'skills') register({ skills: { register: (skill) => skills.push(skill) } })
+    },
+  })
+  assert.deepEqual(skills, [analysisSkill])
+  assert.equal(skills[0].name, 'customer-chat-analysis')
+  assert.ok(skills[0].content.includes(analysisRules))
 })
