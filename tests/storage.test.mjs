@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { apply } from '../lib/index.js'
+import { buildRecordAnchor } from '../lib/ai.js'
 
 const record = { consumerId: 'demo', sender: 'buyer', content: 'hello', time: '2026-12-10T10:00:00+08:00' }
 const prefix = '/dsh-chat-inspector'
@@ -128,4 +129,28 @@ test('店铺名单可提前保存并去重，读取提供持久版本，旧窗�
   assert.deepEqual(await (await app.read('shops')).json(), { shops: saved.shops, version: saved.version })
   assert.equal((await app.write('shops', { shops: [], baseVersion: version })).status, 409)
   assert.equal((await (await app.read('records')).json()).count, 0)
+})
+
+test('批量归店预览不写入，确认后保留标注锚点、跳过冲突并拒绝过期预览', async (t) => {
+  const app=await withDashboard(t)
+  const {version: empty}=await (await app.read('records')).json()
+  const legacy={...record,content:'只存在于旧记录'}
+  const records=[legacy,record,{...record,shop:'甲店'}]
+  const added=await (await app.write('records',{records,baseVersion:empty})).json()
+  const ann=await (await app.read('annotations')).json()
+  const key=encodeURIComponent(buildRecordAnchor(legacy))
+  await app.write('annotations',{annotations:{[key]:{tags:['已质检'],note:'旧备注'}},baseVersion:ann.version})
+  const args=new URLSearchParams({shop:'甲店',from:'2026-12-10',to:'2026-12-10'})
+  const preview=await (await app.read('records/assign-shop?'+args)).json()
+  assert.deepEqual({moved:preview.moved,marked:preview.marked,conflicts:preview.conflicts},{moved:1,marked:1,conflicts:1})
+  assert.equal((await (await app.read('records')).json()).version,added.version)
+  const input={shop:'甲店',from:'2026-12-10',to:'2026-12-10',baseVersion:preview.version}
+  assert.equal((await app.write('records/assign-shop',input)).status,200)
+  assert.equal((await app.write('records/assign-shop',input)).status,409)
+  const {records:after}=await (await app.read('records')).json()
+  assert.equal(after.length,3)
+  assert.equal(after[0].shop,'甲店')
+  assert.equal(buildRecordAnchor(after[0]),buildRecordAnchor(legacy))
+  assert.equal(after[1].shop,undefined)
+  assert.equal((await (await app.read('annotations')).json()).annotations[key].note,'旧备注')
 })

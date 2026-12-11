@@ -299,3 +299,19 @@ test('离线质检无需启用 AI，按范围保留可直接复核的规则命�
   assert.equal(saved.status,200)
   assert.equal(saved.value.review.source,'offline')
 })
+
+test('AI 报告保留已发送消息的证据锚点，过滤不存在的引用并记录检查覆盖', async () => {
+  const { request } = setup({
+    rows:[{consumerId:'buyer',shop:'甲店',content:'先查退款',time:'2026-12-10T10:00:00+08:00'}],
+    async *stream(){ yield {type:'text-delta',text:JSON.stringify({...report,issues:['待核对 [#1] [#9999]']})}; },
+  })
+  const scope={kind:'shop',shop:'甲店',from:'',to:''}
+  await request('POST','',{...confirmation,recordsVersion:'records-1',scope})
+  const job=await awaitStatus(request,(value)=>value.status==='completed')
+  assert.equal(job.report.issues[0],'待核对 [#1]')
+  assert.match(job.findings[0].messageKeys[0],/^[0-9a-f]{64}$/)
+  assert.equal(job.findings[0].shop,'甲店')
+  const { value } = await request('GET','/reviews')
+  assert.equal(value.runs[0].coverage.length,1)
+  assert.equal(value.runs[0].candidates[0].id,job.reviewIds[0])
+})

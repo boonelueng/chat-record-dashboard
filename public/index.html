@@ -426,7 +426,7 @@ async function saveAnnotations(next){
   }finally{ annSaving=false; updateStorageControls(); }
 }
 // 标注键：sig 编码成安全字符串（sig 含 \u0001 控制字符，不宜直接进 HTML 属性）
-function annKey(r){ return encodeURIComponent(sig(r)); }
+function annKey(r){ return encodeURIComponent(recordAnchor(r)); }
 // 一条消息当前的标注（不存在返回 null）
 async function fetchSensitive(){
   try{
@@ -545,6 +545,9 @@ function sig(r){
   const parts=[r.consumerId,r.sender,r.type,r.content,r.file,r.time];
   const shop=shopOf(r);
   return shop?JSON.stringify([shop,...parts.map(function(value){ return String(value??""); })]):parts.join("\u0001");
+}
+function recordAnchor(r){
+  return sig(r.legacyUnassigned?{...r,shop:""}:r);
 }
 function buildConsumers(rows){
   const map=new Map();
@@ -1006,6 +1009,7 @@ async function confirmImport(p){
     return;
   }
   const next=DATA.slice(), seen=new Set(DATA.map(sig));
+  DATA.filter(function(row){return row.legacyUnassigned;}).forEach(function(row){seen.add(recordAnchor(row));});
   let added=0,dup=0;
   recs.forEach(function(r){ const s=sig(r); if(seen.has(s)){dup++;return;} seen.add(s); next.push(r); added++; });
   if(added&&!(await saveRecords(next))) return;
@@ -1221,10 +1225,16 @@ async function openShopDialog(){
     +'<textarea id="shopListInput" rows="7" style="display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:8px" placeholder="淘宝 · 甲旗舰店\n京东 · 乙旗舰店" disabled></textarea>'
     +'<p class="exp-note">已有记录的店铺名称仍会显示。</p>'
     +'<p role="status" class="exp-note" id="shopListStatus"></p></div>'
-    +'<div class="imp-foot"><button class="btn primary" data-shop-act="save" disabled>保存店铺</button></div>';
+    +'<div class="imp-foot"><button class="btn" data-shop-act="assign">历史记录批量归店</button>'
+    +'<button class="btn primary" data-shop-act="save" disabled>保存店铺</button></div>';
   const input=box.querySelector("#shopListInput"), status=box.querySelector("#shopListStatus");
   const save=box.querySelector('[data-shop-act="save"]');
   box.querySelector('[data-shop-act="close"]').addEventListener("click",close);
+  box.querySelector('[data-shop-act="assign"]').addEventListener("click",function(){
+    if(saving) return;
+    close();
+    openHistoricalShopDialog();
+  });
   mask.addEventListener("click",function(event){ if(event.target===mask) close(); });
   try{
     await fetchShops();
@@ -1260,6 +1270,80 @@ async function openShopDialog(){
   });
 }
 $("shopsBtn").addEventListener("click",openShopDialog);
+
+function openHistoricalShopDialog(){
+  const mask=document.createElement("div"), box=document.createElement("div");
+  mask.className="imp-mask";
+  box.className="imp-box";
+  box.setAttribute("role","dialog");
+  box.setAttribute("aria-label","历史记录批量归店");
+  mask.appendChild(box);
+  document.body.appendChild(mask);
+  let plan=null, busy=false;
+  box.innerHTML='<div class="imp-head"><div><h3>历史记录批量归店</h3>'
+    +'<div class="imp-file">处理未归属店铺的记录。日期可留空，已有店铺的记录不参与。</div></div>'
+    +'<button class="btn" id="assignClose">关闭</button></div>'
+    +'<div class="imp-body"><div class="imp-map"><div class="imp-field"><label for="assignShop">目标店铺</label>'
+    +'<select id="assignShop">'+importShopOptions("")+'</select></div>'
+    +'<div class="imp-field"><label for="assignFrom">开始日期</label><input type="date" id="assignFrom"></div>'
+    +'<div class="imp-field"><label for="assignTo">结束日期</label><input type="date" id="assignTo"></div></div>'
+    +'<p id="assignSummary" role="status"></p></div>'
+    +'<div class="imp-foot"><button class="btn" id="assignPreview">预览归店</button>'
+    +'<button class="btn primary" id="assignConfirm" disabled>确认归店</button></div>';
+  const shop=box.querySelector("#assignShop"), from=box.querySelector("#assignFrom"), to=box.querySelector("#assignTo");
+  const preview=box.querySelector("#assignPreview"), save=box.querySelector("#assignConfirm");
+  const summary=box.querySelector("#assignSummary");
+  from.value=state.from;
+  to.value=state.to;
+  function close(){ if(!busy) mask.remove(); }
+  function reset(){ plan=null; save.disabled=true; summary.textContent=""; }
+  const selection=function(){return {shop:shop.value,from:from.value,to:to.value};};
+  for(const field of [shop,from,to]) field.addEventListener("change",reset);
+  box.querySelector("#assignClose").addEventListener("click",close);
+  mask.addEventListener("click",function(event){if(event.target===mask) close();});
+  preview.addEventListener("click",async function(){
+    if(busy) return;
+    reset();
+    const scope=selection();
+    if(!scope.shop){ summary.textContent="先在「管理店铺」添加并选择目标店铺。"; return; }
+    busy=true;
+    preview.disabled=true;
+    try{
+      const response=await dashboardFetch("/records/assign-shop?"+new URLSearchParams(scope));
+      if(response.status===404) throw new Error("归店接口尚未加载，请重启 DSH。");
+      const data=await response.json();
+      if(!response.ok) throw new Error(data.error||"预览失败。");
+      if(JSON.stringify(scope)!==JSON.stringify(selection())) return;
+      plan={scope:scope,data:data};
+      summary.textContent="将归店 "+data.moved+" 条（其中 "+data.marked+" 条有标注或旧分析）；跳过 "+data.conflicts+" 条冲突记录。";
+      save.disabled=!data.moved;
+    }catch(error){ summary.textContent=error.message; }
+    finally{ busy=false; preview.disabled=false; }
+  });
+  save.addEventListener("click",async function(){
+    if(busy||!plan) return;
+    const {scope,data}=plan;
+    if(!confirm("将 "+data.moved+" 条未归属记录分配到「"+scope.shop+"」？现有标注随消息保留。")) return;
+    busy=true;
+    save.disabled=true;
+    try{
+      const response=await dashboardFetch("/records/assign-shop",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...scope,baseVersion:data.version}),
+      });
+      const result=await response.json();
+      if(response.status===409) throw new Error("记录已更新，请重新预览。");
+      if(!response.ok||!result.ok) throw new Error(result.error||"归店失败。");
+      const loaded=await fetchRecords();
+      busy=false;
+      close();
+      state.shop=JSON.stringify(scope.shop);
+      renderAll();
+      toast(loaded?"已归店 "+result.moved+" 条。":"归店已保存，请刷新仪表盘。",loaded?"ok":"err");
+    }catch(error){ reset(); summary.textContent=error.message; }
+    finally{ busy=false; }
+  });
+}
 
 /* ---------- 敏感词管理 ---------- */
 const SENS_STATE={ mask:null, box:null, draft:[] };
@@ -1513,7 +1597,9 @@ function renderOverview(box, job, requested, source, shownIssues){
           ?'<ul>'+shown.map(function(item,index){
             const review=key==="issues"&&job.reviewIds?.[index]
               ?' <button class="btn" data-overview="review" data-issue="'+index+'">复核</button>':"";
-            return '<li>'+esc(item)+review+'</li>';
+            const jump=key==="issues"&&hasQualityEvidence(job.findings?.[index])
+              ?' <button class="btn" data-overview="jump" data-issue="'+index+'">跳回原对话</button>':"";
+            return '<li>'+esc(item)+review+jump+'</li>';
           }).join("")+'</ul>'
           :'<p>'+(offline?"本次未命中已启用规则。":"现有记录未提供充分依据。")+'</p>')
           +(shown.length<items.length?'<button class="btn" data-overview="more">查看更多（'+(items.length-shown.length)+' 项）</button>':"");
@@ -1606,6 +1692,7 @@ function openOverview(requested, source="ai"){
     if(action==="settings"){ closeOverview(); await openAiDialog(); return; }
     if(action==="download"){ if(job.report) downloadOverview(job); return; }
     if(action==="review"){ openReviewDialog(job,Number(button.dataset.issue)); return; }
+    if(action==="jump"){ await jumpToQualityEvidence(job.findings[Number(button.dataset.issue)]); return; }
     if(action==="more"){ shownIssues+=32; render(); return; }
     if(busy) return;
     busy=true;
@@ -1644,7 +1731,7 @@ function openOverview(requested, source="ai"){
       if(!confirm("分析范围："+overviewScopeLabel(plan.scope)+"。将向 "+plan.provider+" / "+plan.model+" 发送 "+plan.records.toLocaleString()
         +" 条记录。系统会遮盖可识别的常见手机号、邮箱、带标记的单号和地址，正文仍可能包含其他个人信息。预计 "
         +plan.totalCalls+" 次模型调用。"+retryNote+"继续？")) return;
-      options.body=JSON.stringify({recordsVersion:plan.version,provider:plan.provider,model:plan.model,maxCalls:plan.maxCalls,scope:plan.scope});
+      options.body=JSON.stringify({recordsVersion:plan.version,provider:plan.provider,model:plan.model,maxCalls:plan.maxCalls,scope:plan.scope,gapMinutes:state.gap});
       await requestStatus("/ai/overview",options);
     }catch(e){ toast(e.message,"err"); }
     finally{ busy=false; button.disabled=false; }
@@ -1693,10 +1780,50 @@ function sessionInAnalysisScope(session,scope){
     return day&&(!scope.from||day>=scope.from)&&(!scope.to||day<=scope.to);
   });
 }
-async function qualitySessionKey(session){
-  const bytes=new TextEncoder().encode(sig(session.msgs[0]));
+async function qualityRecordKey(record){
+  const bytes=new TextEncoder().encode(recordAnchor(record));
   const digest=await crypto.subtle.digest("SHA-256",bytes);
   return Array.from(new Uint8Array(digest),function(byte){return byte.toString(16).padStart(2,"0");}).join("");
+}
+function qualitySessionKey(session){ return qualityRecordKey(session.msgs[0]); }
+function hasQualityEvidence(finding){
+  return Boolean(finding?.sessionKey||finding?.messageKeys?.length);
+}
+let evidenceIndex=null;
+async function jumpToQualityEvidence(finding,close){
+  const targets=[...(finding.messageKeys||[]),finding.sessionKey].filter(Boolean);
+  try{
+    if(evidenceIndex?.data!==DATA){
+      const rows=DATA;
+      evidenceIndex={data:rows, keys:Promise.all(rows.map(async function(row){
+        return [await qualityRecordKey(row),row];
+      })).then(function(entries){return new Map(entries);})};
+    }
+    const index=evidenceIndex, keys=await index.keys;
+    if(index.data!==DATA){ toast("记录已更新，请重新定位。","err"); return; }
+    const record=targets.map(function(key){return keys.get(key);}).find(Boolean);
+    if(!record){ toast("原消息无法定位，可能已经被移除。","err"); return; }
+    const session=getAllSessions().find(function(s){return s.msgs.includes(record);});
+    if(!session){ toast("原会话无法定位。","err"); return; }
+    if(close) close();
+    closeOverview();
+    $("clearBtn").click();
+    state.shop=JSON.stringify(shopOf(record));
+    renderFilterOptions();
+    renderStats();
+    state.sessionId=session.id;
+    switchView("chat");
+    renderConsumerList();
+    renderTimeline();
+    const marker=Array.from($("timeline").querySelectorAll(".ann-btn")).find(function(button){
+      return button.dataset.sig===annKey(record);
+    });
+    const message=marker?.closest(".msg");
+    if(message){
+      message.style.outline="2px solid var(--primary)";
+      message.scrollIntoView({block:"center"});
+    }
+  }catch{ toast("无法定位原对话，请重新打开仪表盘。","err"); }
 }
 function openReviewDialog(job,index,reviewId,onSave){
   const id=reviewId||job?.reviewIds?.[index];
@@ -1761,13 +1888,16 @@ function qualityWeekStart(){
   day.setDate(day.getDate()-((day.getDay()+6)%7));
   return fmt(day);
 }
+function reviewShop(review){
+  return review.evidence?.shop??(review.scope?.kind==="shop"?review.scope.shop:null);
+}
 function confirmedQualityEntries(reviews,from,shop){
   const start=new Date(from+"T00:00:00"), end=new Date(start);
   end.setDate(end.getDate()+7);
   return reviews.filter(function(review){
     const date=new Date(review.confirmedAt||review.reviewedAt);
     return review.decision==="confirmed"&&date>=start&&date<end
-      &&(shop===null||(review.scope?.kind==="shop"&&review.scope.shop===shop));
+      &&(shop===null||reviewShop(review)===shop);
   }).sort(function(a,b){
     return String(b.confirmedAt||b.reviewedAt).localeCompare(String(a.confirmedAt||a.reviewedAt));
   });
@@ -1784,10 +1914,77 @@ function summarizeQualityWeek(reviews,from,shop){
   return {confirmed:confirmed,sessions:sessions.size,unlinked:unlinked,categories:Array.from(categories.entries())
     .sort(function(a,b){return b[1]-a[1];})};
 }
+function qualityRange(from){
+  const start=new Date(from+"T00:00:00"), end=new Date(start), previous=new Date(start);
+  end.setDate(end.getDate()+7);
+  previous.setDate(previous.getDate()-7);
+  return {start:start,end:end,previous:previous};
+}
+function weeklyQualityTables(reviews,runs,from,shop){
+  const {start,end,previous}=qualityRange(from);
+  const stores=new Map(), rules=new Map();
+  function store(key){
+    if(!stores.has(key)) stores.set(key,{shop:key,checked:new Set(),pending:new Set(),linked:new Set(),
+      tracked:false,confirmed:0,previous:0,categories:new Map()});
+    return stores.get(key);
+  }
+  for(const run of runs){
+    const time=new Date(run.finishedAt);
+    if(!(time>=start&&time<end)) continue;
+    for(const session of run.coverage){
+      const entry=store(session.shop);
+      entry.tracked=true;
+      entry.checked.add(session.key);
+    }
+    for(const candidate of run.candidates){
+      const entry=store(candidate.shop);
+      entry.tracked=true;
+      if(!reviews[candidate.id]?.decision) entry.pending.add(candidate.id);
+      if(run.source==="offline"&&candidate.category&&(shop===null||candidate.shop===shop)){
+        if(!rules.has(candidate.category)) rules.set(candidate.category,new Set());
+        rules.get(candidate.category).add(candidate.id);
+      }
+    }
+  }
+  for(const review of Object.values(reviews)){
+    if(review.decision!=="confirmed") continue;
+    const time=new Date(review.confirmedAt||review.reviewedAt);
+    if(!(time>=previous&&time<end)) continue;
+    const entry=store(reviewShop(review));
+    if(time<start){ entry.previous++; continue; }
+    entry.confirmed++;
+    review.sessions.forEach(function(key){entry.linked.add(key);});
+    entry.categories.set(review.category,(entry.categories.get(review.category)||0)+1);
+  }
+  const shops=Array.from(stores.values()).sort(function(a,b){return b.confirmed-a.confirmed||b.pending.size-a.pending.size;}).map(function(row){
+    const top=Array.from(row.categories.entries()).sort(function(a,b){return b[1]-a[1];})[0];
+    const change=row.confirmed-row.previous;
+    return [row.shop===null?"全量未分店":shopLabel(row.shop),row.tracked?row.checked.size:"—",
+      row.tracked?row.pending.size:"—",row.confirmed,row.linked.size,change>0?"+"+change:change,top?.[0]||"—"];
+  });
+  const ruleRows=Array.from(rules.entries()).map(function([category,ids]){
+    const result={confirmed:0,rejected:0,insufficient:0};
+    for(const id of ids){
+      const decision=reviews[id]?.decision;
+      if(Object.hasOwn(result,decision)) result[decision]++;
+    }
+    const reviewed=result.confirmed+result.rejected+result.insufficient;
+    return [category,ids.size,reviewed,result.confirmed,result.rejected,result.insufficient,
+      reviewed?(100*result.confirmed/reviewed).toFixed(1)+"%":"—"];
+  });
+  return {shops:shops,rules:ruleRows};
+}
+function qualityTable(title, columns, rows, empty){
+  return '<section class="imp-sec"><h4>'+esc(title)+'</h4>'
+    +(rows.length?'<div style="overflow-x:auto"><table class="imp-table"><thead><tr>'
+      +columns.map(function(column){return '<th scope="col">'+esc(column)+'</th>';}).join("")+'</tr></thead><tbody>'
+      +rows.map(function(row){return '<tr>'+row.map(function(value){return '<td>'+esc(value)+'</td>';}).join("")+'</tr>';}).join("")
+      +'</tbody></table></div>':'<p class="exp-note">'+esc(empty)+'</p>')+'</section>';
+}
 function openQualityStats(){
-  makeQualityDialog("质检周报",function(body,data){
-    const entries=Object.values(data.reviews);
-    const shops=Array.from(new Set([...shopNames(),...entries.filter(function(r){return r.scope?.kind==="shop";}).map(function(r){return r.scope.shop;})]));
+  makeQualityDialog("质检周报",function(body,data,close){
+    const entries=Object.values(data.reviews), reviews={...data.reviews};
+    const shops=Array.from(new Set([...shopNames(),...entries.map(reviewShop).filter(function(name){return name!==null;})]));
     body.innerHTML='<div class="imp-map"><div class="imp-field"><label for="qualityWeek">周起始日期</label>'
       +'<input id="qualityWeek" type="date" value="'+qualityWeekStart()+'"></div>'
       +'<div class="imp-field"><label for="qualityShop">店铺</label><select id="qualityShop"><option value="">全部店铺</option>'
@@ -1800,6 +1997,7 @@ function openQualityStats(){
       const selected=shop.value?JSON.parse(shop.value):null;
       const result=summarizeQualityWeek(entries,day.value,selected);
       const details=confirmedQualityEntries(entries,day.value,selected);
+      const tables=weeklyQualityTables(reviews,data.runs||[],day.value,selected);
       const lastDay=new Date(day.value+"T00:00:00");
       lastDay.setDate(lastDay.getDate()+6);
       summary.innerHTML='<p>'+esc(day.value)+' 至 '+esc(fmt(lastDay))+'</p>'
@@ -1812,15 +2010,24 @@ function openQualityStats(){
           +details.map(function(entry){
             return '<li><b>'+esc(entry.category)+'</b> · '+(entry.source==="offline"?"离线规则":"AI")
               +' · '+esc(overviewScopeLabel(entry.scope))+'<p>'+esc(entry.issue)+'</p>'
-              +'<button class="btn" data-week-review="'+esc(entry.id)+'">修改复核</button></li>';
-          }).join("")+'</ul></details>':"");
+              +'<button class="btn" data-week-review="'+esc(entry.id)+'">修改复核</button>'
+              +(hasQualityEvidence(entry.evidence)?' <button class="btn" data-week-jump="'+esc(entry.id)+'">跳回原对话</button>':"")+'</li>';
+          }).join("")+'</ul></details>':"")
+        +qualityTable("多店周报对比",["店铺","已检查会话","待复核","已确认","涉及会话","较上周","最多问题类型"],tables.shops,
+          "本周和上周暂无可比较的检查或确认记录。")
+        +qualityTable("质检规则效果",["规则","命中数","已复核","确认","驳回","证据不足","确认率"],tables.rules,
+          "所选店铺和日期暂无已跟踪的离线规则命中。")
+        +'<p class="exp-note">对比表显示全部店铺。规则确认率以已复核的命中数为分母。</p>';
     }
     summary.addEventListener("click",function(event){
+      const jump=event.target.closest("[data-week-jump]");
+      if(jump){ void jumpToQualityEvidence(reviews[jump.dataset.weekJump].evidence,close); return; }
       const target=event.target.closest("[data-week-review]");
       if(!target) return;
       openReviewDialog(null,0,target.dataset.weekReview,function(review){
         const index=entries.findIndex(function(entry){return entry.id===review.id;});
         if(index!==-1) entries[index]=review;
+        reviews[review.id]=review;
         update();
       });
     });

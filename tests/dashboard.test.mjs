@@ -189,3 +189,23 @@ test('周报只数当周指定店铺的人工确认，跨问题去重已关联�
   })()`)
   assert.deepEqual(JSON.parse(output), { confirmed:3, sessions:2, unlinked:1, categories:[['承诺未兑现',2],['其他',1]] })
 })
+
+test('周报按店去重检查和涉及会话，规则效果用全部已复核状态作分母', () => {
+  const run = dashboard()
+  const result=run(`(() => {
+    const thisWeek=new Date(2026,11,10,12).toISOString();
+    const previous=new Date(2026,11,3,12).toISOString();
+    const rules='回复超时或未回复';
+    const review=(decision,shop,sessions,time=thisWeek)=>({decision,scope:{kind:'shop',shop},
+      sessions,category:rules,confirmedAt:time,reviewedAt:time});
+    const reviews={one:review('confirmed','甲店',['session-a']),two:review('rejected','甲店',[]),
+      old:review('confirmed','乙店',['session-b'],previous)};
+    const run={source:'offline',finishedAt:thisWeek,coverage:[{key:'session-a',shop:'甲店'}],
+      candidates:[{id:'one',category:rules,shop:'甲店'},{id:'two',category:rules,shop:'甲店'},
+        {id:'pending',category:rules,shop:'甲店'}]};
+    return JSON.stringify(weeklyQualityTables(reviews,[run,run],'2026-12-07','甲店'));
+  })()`)
+  const {shops,rules}=JSON.parse(result)
+  assert.deepEqual(shops,[['甲店',1,1,1,1,'+1','回复超时或未回复'],['乙店','—','—',0,0,-1,'—']])
+  assert.deepEqual(rules,[['回复超时或未回复',3,2,1,1,0,'50.0%']])
+})
