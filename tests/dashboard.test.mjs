@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { createContext, Script } from 'node:vm'
-import { buildRecordSig } from '../lib/ai.js'
+import { buildRecordSig } from '../lib/records.js'
 
 const source = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8')
   .split('<script>')[1].split('</script>')[0]

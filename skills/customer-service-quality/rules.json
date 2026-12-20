@@ -1,0 +1,24 @@
+{
+  "first": 3,
+  "next": 5,
+  "unanswered": 30,
+  "repeat": 2,
+  "promise": 24,
+  "start": "00:00",
+  "end": "00:00",
+  "names": [],
+  "weights": [
+    25,
+    20,
+    25,
+    15,
+    15
+  ],
+  "penalties": [
+    5,
+    5,
+    5,
+    5,
+    5
+  ]
+}

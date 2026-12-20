@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { apply } from '../lib/index.js'
-import { buildRecordAnchor } from '../lib/ai.js'
+import { buildRecordAnchor } from '../lib/records.js'
 
 const record = { consumerId: 'demo', sender: 'buyer', content: 'hello', time: '2026-12-10T10:00:00+08:00' }
 const prefix = '/dsh-chat-inspector'
@@ -171,4 +171,36 @@ test('只读消息标注并单条保存时，保留质检归档和旧窗口保�
   const all = await (await app.read('annotations')).json()
   assert.deepEqual(all.annotations,{ ...original,'!customer%01message':entry })
   assert.equal((await app.write('annotations',{ change:{ key:'!quality-runs',entry:null },baseVersion:all.version })).status,400)
+})
+
+test('插件仅注册本地客服质检，旧模型入口已关闭', async t => {
+  const app = await withDashboard(t)
+  for (const path of ['ai/status','ai/overview','settings']) assert.equal((await app.read(path)).status,404)
+  const skills = []
+  apply({inject([name],fn){if(name==='skills') fn({skills:{register:s=>skills.push(s.name)}})}})
+  assert.deepEqual(skills,['customer-service-quality'])
+})
+
+test('店铺质检规则支持版本保护、独立保存、校验和恢复默认',async t=>{
+  const app=await withDashboard(t)
+  const path='quality/rules'
+  const initial=await (await app.read(path+'?shop=A')).json()
+  assert.equal(initial.rules.first,3)
+  const input={shop:'A',baseVersion:initial.version,rules:{...initial.rules,first:4,names:['小王']}}
+  assert.equal((await app.write(path,{...input,rules:{...input.rules,first:-1}})).status,400)
+  assert.equal((await app.write(path,input)).status,200)
+  assert.equal((await app.write(path,input)).status,409)
+  const saved=await (await app.read(path+'?shop=A')).json()
+  assert.deepEqual(saved.rules.names,['小王'])
+  assert.equal((await (await app.read(path+'?shop=B')).json()).rules.first,3)
+  assert.equal((await app.write(path,{shop:'A',rules:null,baseVersion:saved.version})).status,200)
+  assert.equal((await (await app.read(path+'?shop=A')).json()).rules.first,3)
+})
+
+test('仪表盘提供客服质检和规则，移除模型设置和发送入口', async t=>{
+  const app=await withDashboard(t)
+  const page=await (await app.read('')).text()
+  assert.equal(page.includes('客服质检'),true)
+  assert.equal(page.includes('质检规则'),true)
+  assert.equal(/AI 设置|分析全部记录|预览待发送内容|分析当前店铺|\/ai\//.test(page),false)
 })
