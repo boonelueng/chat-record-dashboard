@@ -41,7 +41,7 @@ function setup({ stream, rows = records, enabled = true, words = [] } = {}) {
   })
   async function request(method, path = '', input, local = true) {
     const res = {}
-    const url = new URL('http://localhost/dsh-chat-inspector/ai' + (path === '/reviews' ? path : '/overview' + path))
+    const url = new URL('http://localhost/dsh-chat-inspector/ai' + (path.startsWith('/reviews') ? path : '/overview' + path))
     assert.equal(await routes({ method, input, local }, res, url), true)
     return res.output
   }
@@ -79,6 +79,10 @@ test('全量预估与实际调用一致，多批完成后汇总并返回覆盖�
   const { value: plan } = await request('GET', '/plan')
   assert.ok(plan.batches > 1)
   assert.equal(plan.records, 4)
+  assert.equal(Object.hasOwn(plan, 'preview'), false)
+  const { value: firstPreview } = await request('GET', '/plan?preview=0')
+  assert.equal(sent.length, 0)
+  assert.equal((await request('GET', '/plan?preview=999')).status, 400)
   const { status } = await request('POST', '', confirmation)
   assert.equal(status, 202)
   const job = await awaitStatus(request, (value) => value.status === 'completed')
@@ -87,6 +91,7 @@ test('全量预估与实际调用一致，多批完成后汇总并返回覆盖�
   assert.equal(job.completedBatches, plan.batches)
   assert.equal(job.completedCalls, plan.totalCalls)
   assert.equal(job.totalCalls, sent.length)
+  assert.equal(firstPreview.preview, sent[0].messages[0].content[0].text)
   assert.ok(sent.every(({ system }) => system.includes(analysisRules)))
   assert.deepEqual(job.report, report)
   assert.ok(sent.at(-1).system.includes('汇总'))
@@ -329,6 +334,14 @@ test('不同日期的报告覆盖后，周报里的待复核仍能保存并找�
   const reviewId = first.reviewIds[0]
   const before = (await request('GET','/reviews')).value
   assert.equal(before.pending[reviewId].issue,first.report.issues[0])
+  const finished = new Date(first.finishedAt)
+  const week = [finished.getFullYear(),String(finished.getMonth()+1).padStart(2,'0'),String(finished.getDate()).padStart(2,'0')].join('-')
+  const weekly = (await request('GET','/reviews?week='+week)).value
+  assert.equal(weekly.pending[reviewId].issue,first.report.issues[0])
+  assert.deepEqual((await request('GET','/reviews?week=2000-01-01')).value.runs,[])
+  const detail = (await request('GET','/reviews?id='+reviewId)).value
+  assert.deepEqual(Object.keys(detail.pending),[reviewId])
+  assert.equal(Object.hasOwn(detail, 'runs'),false)
   assert.equal(before.pending[reviewId].evidence.sessionKey,first.findings[0].sessionKey)
   const input = { reviewId,decision:'confirmed',category:first.findings[0].category,sessions:[],baseReviewedAt:'' }
   const saved = await request('POST','/reviews',input)
@@ -338,6 +351,9 @@ test('不同日期的报告覆盖后，周报里的待复核仍能保存并找�
   const after = (await request('GET','/reviews')).value
   assert.equal(Object.hasOwn(after.pending,reviewId),false)
   assert.equal(after.reviews[reviewId].id,reviewId)
+  const afterWeek = (await request('GET','/reviews?week='+week)).value
+  assert.equal(afterWeek.reviews[reviewId].decision,'confirmed')
+  assert.equal(Object.hasOwn(afterWeek.pending,reviewId),false)
 })
 
 test('离线回复跨会话切分，客服昵称可指定，日期外回复不会被使用', async () => {

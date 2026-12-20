@@ -5,46 +5,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AI_INTERNALS, buildRecordSig, registerAiRoutes } from '../lib/ai.js'
+import { AI_INTERNALS, registerAiRoutes } from '../lib/ai.js'
 
-const { buildConversationText, parseModelJson, renderMessage, MAX_INPUT_CHARS } = AI_INTERNALS
-
-/* ── 消息渲染与文本组装 ── */
-
-test('消息渲染：多行内容压成单行', () => {
-  const line = renderMessage({ sender: 'A', content: 'a\nb\r\nc' }, 0)
-  assert.ok(!line.includes('\n'))
-  assert.ok(line.includes('a b c'))
-})
-
-test('消息渲染：空正文使用附件占位符，不发送附件地址', () => {
-  const rendered = renderMessage({ sender: 'A', content: '', file: 'https://example.test/attachment' }, 0)
-  assert.ok(rendered.includes('[附件]'))
-  assert.ok(!rendered.includes('https://example.test'))
-})
-
-test('消息渲染：超长内容被截断并加省略号', () => {
-  const line = renderMessage({ sender: 'A', content: 'x'.repeat(1000) }, 0)
-  assert.ok(line.includes('…'))
-  assert.ok(line.length < 500)
-})
-
-test('文本组装：超长会话被截断且不超上限', () => {
-  const many = Array.from({ length: 400 }, () => ({ sender: 'S', time: '2026-01-01', content: 'y'.repeat(200) }))
-  const built = buildConversationText(many)
-  assert.equal(built.truncated, true)
-  assert.ok(built.text.length <= MAX_INPUT_CHARS)
-  assert.ok(built.included < many.length)
-})
-
-test('文本组装：短会话完整保留且不标记截断', () => {
-  const short = [{ sender: 'S', content: 'hi' }, { sender: 'S', content: 'ok' }]
-  const built = buildConversationText(short)
-  assert.equal(built.truncated, false)
-  assert.equal(built.included, 2)
-})
-
-/* ── 模型输出 JSON 解析容错 ── */
+const { parseModelJson } = AI_INTERNALS
 
 test('JSON 解析：纯 JSON', () => {
   assert.deepEqual(parseModelJson('{"a":1}'), { a: 1 })
@@ -80,132 +43,27 @@ function makeMockLlm(overrides = {}) {
   return {
     async listProviders() { return [{ id: 'mock', name: 'Mock Provider' }] },
     async listModels() { return [{ id: 'mock-model', name: 'Mock Model' }] },
-    stream(options) {
-      return (async function* () {
-        yield { type: 'block-start', index: 0, blockType: 'text' }
-        yield { type: 'text-delta', index: 0, text: '{"summary":"' }
-        yield { type: 'text-delta', index: 0, text: '客人要退款' }
-        yield { type: 'text-delta', index: 0, text: '","intent":"退款","sentiment":"负面","keyPoints":["退款"]}' }
-        yield { type: 'usage', usage: { inputTokens: 10, outputTokens: 20 } }
-        yield { type: 'finish', reason: { kind: 'stop' } }
-      })()
-    },
+    async *stream() {},
     ...overrides,
   }
 }
 
-const annotationKey = encodeURIComponent(buildRecordSig(records[0]))
-
-function setup({ llm = makeMockLlm(), settings, body, writeError } = {}) {
-  let written = null
+function setup({ llm = makeMockLlm(), settings } = {}) {
   const deps = {
     sendJson: (res, status, value) => { res._out = { status, value } },
-    readJson: async () => body ?? { mode: 'summary', sigs: records.map(buildRecordSig), key: annotationKey },
-    sameOrigin: () => true,
-    readRecords: () => records,
-    readAnnotations: () => ({}),
-    writeAnnotations: (map) => {
-      if (writeError) throw writeError
-      written = map
-    },
     readSettings: () => settings ?? { ai: { enabled: true, provider: 'mock', model: 'mock-model', maxTokens: 500 } },
     PREFIX: '/dsh-chat-inspector',
   }
   const handler = registerAiRoutes({ get: (n) => (n === 'llm' ? llm : undefined) }, deps)
-  return { handler, getWritten: () => written }
+  return { handler }
 }
 
-const ANALYZE_URL = new URL('http://x/dsh-chat-inspector/ai/analyze')
 const STATUS_URL = new URL('http://x/dsh-chat-inspector/ai/status')
-const callPost = async (handler) => {
-  const res = { _out: null }
-  const handled = await handler({ method: 'POST', headers: {} }, res, ANALYZE_URL)
-  return { handled, res }
-}
 
-test('analyze：正常返回结构化结果、usage 与写入标注', async () => {
-  const { handler, getWritten } = setup()
-  const { handled, res } = await callPost(handler)
-  assert.equal(handled, true)
-  assert.equal(res._out.status, 200)
-  assert.equal(res._out.value.result.intent, '退款')
-  assert.equal(res._out.value.usage.outputTokens, 20)
-  assert.equal(res._out.value.saved, true)
-  assert.ok(getWritten()[annotationKey].ai, '应写入 annotations.ai')
-})
-
-test('analyze：写盘失败时保留模型结果并标记未保存', async () => {
-  const { handler } = setup({ writeError: new Error('disk full') })
-  const { res } = await callPost(handler)
-  assert.equal(res._out.value.saved, false)
-  assert.equal(res._out.value.result.intent, '退款')
-})
-
-test('analyze：请求体形状正确（provider/model/system/messages 文本块）', async () => {
-  let seen = null
-  const llm = makeMockLlm({ stream(options) { seen = options; return makeMockLlm().stream() } })
-  const { handler } = setup({ llm })
-  await callPost(handler)
-  assert.equal(seen.provider, 'mock')
-  assert.equal(seen.model, 'mock-model')
-  assert.ok(seen.system.includes('JSON'))
-  assert.equal(seen.messages[0].role, 'user')
-  assert.equal(seen.messages[0].content[0].type, 'text')
-  assert.equal(typeof seen.messages[0].content[0].text, 'string')
-})
-
-test('analyze：AI 关闭时 403', async () => {
-  const { handler } = setup({ settings: { ai: { enabled: false, provider: '', model: '', maxTokens: 800 } } })
-  const { res } = await callPost(handler)
-  assert.equal(res._out.status, 403)
-})
-
-test('analyze：未配置模型时 400', async () => {
-  const { handler } = setup({ settings: { ai: { enabled: true, provider: '', model: '', maxTokens: 800 } } })
-  const { res } = await callPost(handler)
-  assert.equal(res._out.status, 400)
-})
-
-test('analyze：模型错误终态返回 502 且带错误码', async () => {
-  const llm = makeMockLlm({
-    stream() {
-      return (async function* () {
-        yield { type: 'finish', reason: { kind: 'error', failure: { code: 'QUOTA_EXCEEDED' } } }
-      })()
-    },
-  })
-  const { handler } = setup({ llm })
-  const { res } = await callPost(handler)
-  assert.equal(res._out.status, 502)
-  assert.match(res._out.value.error, /QUOTA_EXCEEDED/)
-})
-
-test('analyze：没有选中消息时 400', async () => {
-  const { handler } = setup({ body: { mode: 'summary', sigs: [], key: 'k1' } })
-  const { res } = await callPost(handler)
-  assert.equal(res._out.status, 400)
-})
-
-test('analyze：选中的消息不存在时 400', async () => {
-  const { handler } = setup({ body: { mode: 'summary', sigs: ['不存在的签名'], key: 'k1' } })
-  const { res } = await callPost(handler)
-  assert.equal(res._out.status, 400)
-})
-
-test('analyze：模型输出非 JSON 时保留 raw 而不报错', async () => {
-  const llm = makeMockLlm({
-    stream() {
-      return (async function* () {
-        yield { type: 'text-delta', index: 0, text: '这不是 JSON' }
-        yield { type: 'finish', reason: { kind: 'stop' } }
-      })()
-    },
-  })
-  const { handler } = setup({ llm })
-  const { res } = await callPost(handler)
-  assert.equal(res._out.status, 200)
-  assert.equal(res._out.value.parsed, false)
-  assert.ok(typeof res._out.value.raw === 'string')
+test('旧单会话分析路由已关闭', async () => {
+  const { handler } = setup()
+  const handled = await handler({ method: 'POST' }, {}, new URL('http://x/dsh-chat-inspector/ai/analyze'))
+  assert.equal(handled, false)
 })
 
 test('status：返回 provider/model 列表与 llm 可用性', async () => {

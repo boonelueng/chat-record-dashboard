@@ -154,3 +154,21 @@ test('批量归店预览不写入，确认后保留标注锚点、跳过冲突�
   assert.equal(after[1].shop,undefined)
   assert.equal((await (await app.read('annotations')).json()).annotations[key].note,'旧备注')
 })
+
+test('只读消息标注并单条保存时，保留质检归档和旧窗口保护', async (t) => {
+  const app = await withDashboard(t)
+  const empty = await (await app.read('annotations')).json()
+  const archive = { entry:{ report:'sample' } }
+  const original = { '!quality-runs':archive, '!customer%01message':{ tags:['已质检'], ai:{ result:{} } } }
+  assert.equal((await app.write('annotations',{ annotations:original,baseVersion:empty.version })).status,200)
+  const snapshot = await (await app.read('annotations?messages=1')).json()
+  assert.deepEqual(Object.keys(snapshot.annotations),['!customer%01message'])
+  assert.equal(snapshot.count,2)
+  const entry = { ...snapshot.annotations['!customer%01message'],note:'更新备注' }
+  const updated = await app.write('annotations',{ change:{ key:'!customer%01message',entry },baseVersion:snapshot.version })
+  assert.equal(updated.status,200)
+  assert.equal((await app.write('annotations',{ change:{ key:'!customer%01message',entry:null },baseVersion:snapshot.version })).status,409)
+  const all = await (await app.read('annotations')).json()
+  assert.deepEqual(all.annotations,{ ...original,'!customer%01message':entry })
+  assert.equal((await app.write('annotations',{ change:{ key:'!quality-runs',entry:null },baseVersion:all.version })).status,400)
+})

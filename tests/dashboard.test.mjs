@@ -222,3 +222,16 @@ test('脏行下载保护公式样式文本并正确转义表头', () => {
   run('downloadBadRows({rows:[["列,名","=5"]],bad:[{raw:["=5","带,逗号"]}]})')
   assert.equal(downloaded, '\uFEFF"列,名",\'=5\r\n\'=5,"带,逗号"')
 })
+
+test('长会话每页最多渲染 200 条，证据能直接跳到后续页', () => {
+  const timeline = { innerHTML:'',querySelectorAll:()=>[] }
+  const run = dashboard({document:{ ...document,getElementById:(id)=>id==='timeline'?timeline:element }})
+  run('DATA=Array.from({length:450},(_,i)=>({consumerId:"demo",content:"第 "+i+" 条",sender:"客服",time:new Date(Date.UTC(2026,11,10,10,0,i)).toISOString()})); renderTimeline()')
+  assert.equal((timeline.innerHTML.match(/class="ann-btn/g)||[]).length,200)
+  assert.match(timeline.innerHTML,/第 199 条/)
+  assert.doesNotMatch(timeline.innerHTML,/第 200 条/)
+  run('state.sessionId=getAllSessions()[0].id; renderTimeline(DATA[421])')
+  assert.equal((timeline.innerHTML.match(/class="ann-btn/g)||[]).length,50)
+  assert.match(timeline.innerHTML,/第 421 条/)
+  assert.match(timeline.innerHTML,/上一页消息/)
+})
