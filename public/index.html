@@ -990,10 +990,7 @@ function renderImportPreview(){
 }
 function downloadBadRows(p){
   if(!p.bad||!p.bad.length) return;
-  const header=(p.rows[0]||[]);
-  const lines=[header.join(",")].concat(p.bad.map(function(b){
-    return b.raw.map(function(c){ return csvCell(String(c==null?"":c)); }).join(",");
-  }));
+  const lines=[p.rows[0]||[],...p.bad.map(function(b){ return b.raw; })].map(safeCsvRow);
   const blob=new Blob(["\uFEFF"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"});
   const a=document.createElement("a");
   a.href=URL.createObjectURL(blob);
@@ -1163,13 +1160,13 @@ function buildExportRows(){
   s.fields.forEach(function(k){ const c=EXPORT_COLUMNS.find(function(x){return x.key===k;}); header.push(c?c.label:k); });
   if(s.sessionNo) header.push("会话序号");
   if(s.annTags){ header.push("质检标签"); header.push("质检备注"); }
-  const lines=[header.map(csvCell).join(",")];
+  const lines=[safeCsvRow(header)];
   rows.forEach(function(r){
     const cells=[];
-    s.fields.forEach(function(k){ cells.push(csvCell(csvSafe(r[k]))); });
-    if(s.sessionNo) cells.push(csvCell(csvSafe(r.__sess||"")));
-    if(s.annTags){ const a=annOf(r); cells.push(csvCell(csvSafe(a&&Array.isArray(a.tags)?a.tags.join("|"):""))); cells.push(csvCell(csvSafe(a&&a.note?a.note:""))); }
-    lines.push(cells.join(","));
+    s.fields.forEach(function(k){ cells.push(r[k]); });
+    if(s.sessionNo) cells.push(r.__sess||"");
+    if(s.annTags){ const a=annOf(r); cells.push(a&&Array.isArray(a.tags)?a.tags.join("|"):"",a&&a.note?a.note:""); }
+    lines.push(safeCsvRow(cells));
   });
   return lines;
 }
@@ -1612,7 +1609,9 @@ function renderOverview(box, job, requested, source, shownIssues){
     +(job.report?'<div class="exp-note">'+(job.persisted===false?"报告未写入本机，请先下载保存。":"已保存最新报告。")
       +(job.version!==recordsVersion?" 聊天记录已更新，结果基于当时的记录。":"")+'</div>':"")
     +(JSON.stringify(scope)!==JSON.stringify(requested)?'<div class="exp-note">再次开始将检查 '+esc(overviewScopeLabel(requested))+'。</div>':"")
-    +(offline?'<div class="exp-note">只用本机规则检查回复、追问、待跟进承诺和敏感词，不调用模型。</div>':"")
+    +(offline?'<div class="exp-note">只用本机规则检查回复、追问、待跟进承诺和敏感词，不调用模型。</div>'
+      +'<div class="imp-field"><label for="offlineStaffNames">客服昵称（可选，用逗号或换行分隔）</label>'
+      +'<textarea id="offlineStaffNames" rows="2"></textarea></div>':"")
     +progress+report+'</div><div class="imp-foot">'
     +(offline?"":'<button class="btn" data-overview="settings">AI 设置</button>')
     +(active?'<button class="btn danger" data-overview="cancel"'+(job.status==="cancelling"?" disabled":"")+'>停止分析</button>'
@@ -1656,7 +1655,11 @@ function openOverview(requested, source="ai"){
   let job={status:"idle"}, busy=false, requestNumber=0, shownIssues=32, lastSynced;
   box.innerHTML='<div class="imp-head"><h3>'+title+'</h3><button class="btn" data-overview="close">关闭</button></div>'
     +'<div class="imp-body" role="status">正在读取分析状态…</div>';
-  function render(){ renderOverview(box,job,requested,source,shownIssues); }
+  function render(){
+    const staffNames=box.querySelector("#offlineStaffNames")?.value;
+    renderOverview(box,job,requested,source,shownIssues);
+    if(staffNames!==undefined) box.querySelector("#offlineStaffNames").value=staffNames;
+  }
   async function requestStatus(path, options){
     clearTimeout(overviewTimer);
     const number=++requestNumber;
@@ -1709,7 +1712,8 @@ function openOverview(requested, source="ai"){
       }
       const options={method:"POST",headers:{"Content-Type":"application/json"}};
       if(source==="offline"){
-        options.body=JSON.stringify({recordsVersion:recordsVersion,scope:requested,gapMinutes:state.gap});
+        const staffNames=box.querySelector("#offlineStaffNames").value.split(/[,，\n]/).map(function(name){return name.trim();}).filter(Boolean);
+        options.body=JSON.stringify({recordsVersion:recordsVersion,scope:requested,gapMinutes:state.gap,staffNames:staffNames});
         await requestStatus("/ai/overview/offline",options);
         return;
       }
@@ -1829,11 +1833,13 @@ function openReviewDialog(job,index,reviewId,onSave){
   const id=reviewId||job?.reviewIds?.[index];
   if(!id) return;
   makeQualityDialog("复核发现",function(body,data,close){
-    const existing=data.reviews[id], finding=job?.findings?.[index];
-    const issue=existing?.issue??job?.report?.issues[index];
+    const existing=data.reviews[id], pending=data.pending?.[id];
+    const finding=job?.findings?.[index]??pending?.evidence;
+    const issue=existing?.issue??job?.report?.issues[index]??pending?.issue;
     if(!issue){ body.textContent="这条复核记录已不存在。"; return; }
-    const scope=existing?.scope??job.scope;
-    const available=job?.gapMinutes&&job.gapMinutes!==state.gap?buildSessions(DATA,job.gapMinutes):getAllSessions();
+    const scope=existing?.scope??job?.scope??pending?.scope;
+    const gap=job?.gapMinutes??pending?.gapMinutes;
+    const available=gap&&gap!==state.gap?buildSessions(DATA,gap):getAllSessions();
     const sessions=available.filter(function(s){return sessionInAnalysisScope(s,scope);});
     body.innerHTML='<p>'+esc(issue)+'</p><div class="imp-map">'
       +'<div class="imp-field"><label for="reviewDecision">复核结果</label><select id="reviewDecision">'
@@ -1851,7 +1857,7 @@ function openReviewDialog(job,index,reviewId,onSave){
     decision.value=existing?.decision||"";
     category.value=existing?.category||finding?.category||"";
     Promise.all(sessions.map(qualitySessionKey)).then(function(keys){
-      const selected=new Set(existing?.sessions??(finding?[finding.sessionKey]:[]));
+      const selected=new Set(existing?.sessions??(finding?.sessionKey?[finding.sessionKey]:[]));
       const available=new Set(keys);
       const fixed=Array.from(selected).filter(function(key){return !available.has(key);}).map(function(key){
         return '<option value="'+esc(key)+'" selected>之前关联的会话 · 当前记录中不可定位</option>';
@@ -1868,7 +1874,7 @@ function openReviewDialog(job,index,reviewId,onSave){
       try{
         const response=await dashboardFetch("/ai/reviews",{
           method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({jobId:job?.id,index:index,reviewId:reviewId,decision:decision.value,category:category.value,
+          body:JSON.stringify({jobId:job?.id,index:index,reviewId:id,decision:decision.value,category:category.value,
             sessions:Array.from(select.selectedOptions,function(option){return option.value;}),
             baseReviewedAt:existing?.reviewedAt||""}),
         });
@@ -1920,7 +1926,7 @@ function qualityRange(from){
   previous.setDate(previous.getDate()-7);
   return {start:start,end:end,previous:previous};
 }
-function weeklyQualityTables(reviews,runs,from,shop){
+function weeklyQualityTables(reviews,runs,from,shop,pending){
   const {start,end,previous}=qualityRange(from);
   const stores=new Map(), rules=new Map();
   function store(key){
@@ -1939,7 +1945,7 @@ function weeklyQualityTables(reviews,runs,from,shop){
     for(const candidate of run.candidates){
       const entry=store(candidate.shop);
       entry.tracked=true;
-      if(!reviews[candidate.id]?.decision) entry.pending.add(candidate.id);
+      if(!reviews[candidate.id]?.decision&&(!pending||Object.hasOwn(pending,candidate.id))) entry.pending.add(candidate.id);
       if(run.source==="offline"&&candidate.category&&(shop===null||candidate.shop===shop)){
         if(!rules.has(candidate.category)) rules.set(candidate.category,new Set());
         rules.get(candidate.category).add(candidate.id);
@@ -1997,7 +2003,17 @@ function openQualityStats(){
       const selected=shop.value?JSON.parse(shop.value):null;
       const result=summarizeQualityWeek(entries,day.value,selected);
       const details=confirmedQualityEntries(entries,day.value,selected);
-      const tables=weeklyQualityTables(reviews,data.runs||[],day.value,selected);
+      const pending=data.pending||{};
+      const tables=weeklyQualityTables(reviews,data.runs||[],day.value,selected,pending);
+      const {start,end}=qualityRange(day.value);
+      const pendingIds=new Set((data.runs||[]).filter(function(run){
+        const time=new Date(run.finishedAt);
+        return time>=start&&time<end;
+      }).flatMap(function(run){
+        return run.candidates.filter(function(candidate){ return selected===null||candidate.shop===selected; })
+          .map(function(candidate){ return candidate.id; });
+      }));
+      const waiting=Array.from(pendingIds).filter(function(id){ return pending[id]&&!reviews[id]?.decision; });
       const lastDay=new Date(day.value+"T00:00:00");
       lastDay.setDate(lastDay.getDate()+6);
       summary.innerHTML='<p>'+esc(day.value)+' 至 '+esc(fmt(lastDay))+'</p>'
@@ -2006,6 +2022,12 @@ function openQualityStats(){
         +(result.categories.length?'<table class="imp-table"><thead><tr><th>问题分类</th><th>已确认数</th></tr></thead><tbody>'
           +result.categories.map(function([label,n]){return '<tr><td>'+esc(label)+'</td><td>'+n+'</td></tr>';}).join("")+'</tbody></table>'
           :'<p>本周还没有已确认的问题。</p>')
+        +(waiting.length?'<details class="shop-column"><summary>查看待复核明细（'+waiting.length+'）</summary><ul>'
+          +waiting.map(function(id){
+            const entry=pending[id];
+            return '<li><p>'+esc(entry.issue)+'</p><button class="btn" data-week-review="'+esc(id)+'">复核</button>'
+              +(hasQualityEvidence(entry.evidence)?' <button class="btn" data-week-jump="'+esc(id)+'">跳回原对话</button>':"")+'</li>';
+          }).join("")+'</ul></details>':"")
         +(details.length?'<details class="shop-column"><summary>查看已确认明细</summary><ul>'
           +details.map(function(entry){
             return '<li><b>'+esc(entry.category)+'</b> · '+(entry.source==="offline"?"离线规则":"AI")
@@ -2021,12 +2043,17 @@ function openQualityStats(){
     }
     summary.addEventListener("click",function(event){
       const jump=event.target.closest("[data-week-jump]");
-      if(jump){ void jumpToQualityEvidence(reviews[jump.dataset.weekJump].evidence,close); return; }
+      if(jump){
+        const id=jump.dataset.weekJump;
+        void jumpToQualityEvidence((reviews[id]??data.pending?.[id]).evidence,close);
+        return;
+      }
       const target=event.target.closest("[data-week-review]");
       if(!target) return;
       openReviewDialog(null,0,target.dataset.weekReview,function(review){
         const index=entries.findIndex(function(entry){return entry.id===review.id;});
         if(index!==-1) entries[index]=review;
+        else entries.push(review);
         reviews[review.id]=review;
         update();
       });
@@ -2230,6 +2257,7 @@ function parseCSV(text){
     if(ch==='\n'){row.push(field);field="";rows.push(row);row=[];i++;continue;}
     field+=ch;i++;
   }
+  if(inQ) throw new Error("CSV 第 "+(rows.length+1)+" 条记录的引号未闭合，请修正后重新导入。");
   if(field.length||row.length){row.push(field);rows.push(row);}
   return rows.filter(function(r){return r.some(function(x){return String(x).trim()!=="";});});
 }
@@ -2453,6 +2481,9 @@ function csvCell(v){
 function csvSafe(v){
   const s=String(v==null?"":v);
   return /^[=+\-@\t\r]/.test(s) ? "'"+s : s;
+}
+function safeCsvRow(cells){
+  return cells.map(function(value){ return csvCell(csvSafe(value)); }).join(",");
 }
 // </parse-core>
 

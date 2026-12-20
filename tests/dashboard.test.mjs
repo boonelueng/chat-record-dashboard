@@ -13,8 +13,8 @@ const document = {
   getElementById: () => element,
   querySelectorAll: () => [],
 }
-function dashboard() {
-  const ctx = createContext({ document, URL, Headers })
+function dashboard(overrides) {
+  const ctx = createContext({ document, URL, Headers, ...overrides })
   script.runInContext(ctx)
   return (expression) => new Script(expression).runInContext(ctx)
 }
@@ -208,4 +208,17 @@ test('周报按店去重检查和涉及会话，规则效果用全部已复核�
   const {shops,rules}=JSON.parse(result)
   assert.deepEqual(shops,[['甲店',1,1,1,1,'+1','回复超时或未回复'],['乙店','—','—',0,0,-1,'—']])
   assert.deepEqual(rules,[['回复超时或未回复',3,2,1,1,0,'50.0%']])
+})
+
+test('脏行下载保护公式样式文本并正确转义表头', () => {
+  let downloaded
+  const anchor = { click() {}, remove() {} }
+  const run = dashboard({
+    document:{ ...document,createElement:()=>anchor,body:{ appendChild() {} } },
+    Blob: class { constructor(parts) { downloaded = parts.join('') } },
+    URL:{ createObjectURL:()=>'' },
+    setTimeout() {},
+  })
+  run('downloadBadRows({rows:[["列,名","=5"]],bad:[{raw:["=5","带,逗号"]}]})')
+  assert.equal(downloaded, '\uFEFF"列,名",\'=5\r\n\'=5,"带,逗号"')
 })

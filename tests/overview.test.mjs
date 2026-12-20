@@ -315,3 +315,47 @@ test('AI 报告保留已发送消息的证据锚点，过滤不存在的引用�
   assert.equal(value.runs[0].coverage.length,1)
   assert.equal(value.runs[0].candidates[0].id,job.reviewIds[0])
 })
+
+test('不同日期的报告覆盖后，周报里的待复核仍能保存并找到来源', async () => {
+  const { request } = setup({ enabled: false, rows: [
+    { shop:'甲店',consumerId:'a',sender:'买家',content:'请问在哪里？',time:'2026-12-10T10:00:00' },
+    { shop:'甲店',consumerId:'a',sender:'客服',content:'您好',time:'2026-12-11T10:00:00' },
+  ] })
+  const scan = (day) => request('POST','/offline',{ recordsVersion:'records-2',gapMinutes:30,
+    scope:{ kind:'shop',shop:'甲店',from:day,to:day } })
+  const { value:first } = await scan('2026-12-10')
+  const { value:second } = await scan('2026-12-11')
+  assert.equal(second.reviewIds.length,0)
+  const reviewId = first.reviewIds[0]
+  const before = (await request('GET','/reviews')).value
+  assert.equal(before.pending[reviewId].issue,first.report.issues[0])
+  assert.equal(before.pending[reviewId].evidence.sessionKey,first.findings[0].sessionKey)
+  const input = { reviewId,decision:'confirmed',category:first.findings[0].category,sessions:[],baseReviewedAt:'' }
+  const saved = await request('POST','/reviews',input)
+  assert.equal(saved.status,200)
+  assert.deepEqual(saved.value.review.scope,first.scope)
+  assert.equal((await request('POST','/reviews',input)).status,409)
+  const after = (await request('GET','/reviews')).value
+  assert.equal(Object.hasOwn(after.pending,reviewId),false)
+  assert.equal(after.reviews[reviewId].id,reviewId)
+})
+
+test('离线回复跨会话切分，客服昵称可指定，日期外回复不会被使用', async () => {
+  const rows = [
+    { shop:'甲店',consumerId:'a',sender:'买家',content:'请问什么时候处理？',time:'2026-12-10T10:00:00' },
+    { shop:'甲店',consumerId:'a',sender:'小王',content:'已经处理好',time:'2026-12-10T10:35:00' },
+    { shop:'乙店',consumerId:'a',sender:'客服',content:'已经处理好',time:'2026-12-10T10:05:00' },
+    { shop:'甲店',consumerId:'b',sender:'买家',content:'请问到了吗？',time:'2026-12-10T23:40:00' },
+    { shop:'甲店',consumerId:'b',sender:'客服',content:'您好',time:'2026-12-11T00:15:00' },
+  ]
+  const { request, sent } = setup({ enabled:false, rows })
+  const input = { recordsVersion:'records-5',gapMinutes:30,scope:{kind:'shop',shop:'甲店',to:'2026-12-10'} }
+  const unknown = (await request('POST','/offline',input)).value
+  assert.match(unknown.findings[0].issue,/发送方或时间无法确认/)
+  const known = (await request('POST','/offline',{ ...input,staffNames:['小王'] })).value
+  assert.equal(known.checkedSessions,3)
+  assert.match(known.findings[0].issue,/35 分钟/)
+  assert.match(known.findings[1].issue,/选中范围内未找到/)
+  assert.equal(known.findings[0].sessionKey,unknown.findings[0].sessionKey)
+  assert.equal(sent.length,0)
+})

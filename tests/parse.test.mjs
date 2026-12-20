@@ -283,3 +283,8 @@ test('店铺列优先于默认店铺，未填写店铺的旧格式仍可导入',
   assert.deepEqual(core.normalizeRowsWithMap(rows, ix, ' B店 ').ok.map((row) => row.shop), ['A店', 'B店'])
   assert.deepEqual(core.normalizeRowsWithMap(rows, ix).ok.map((row) => row.shop), ['A店', undefined])
 })
+
+test('CSV 引号未闭合时停止导入，不吞掉后续回复行', () => {
+  const csv = '消费者ID,发送方,消息内容\r\n1,买家,"没有闭合\r\n1,客服,已回复'
+  assert.throws(() => core.parseCSV(csv), /第 2 条记录的引号未闭合/)
+})
