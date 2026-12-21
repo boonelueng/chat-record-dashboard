@@ -204,3 +204,25 @@ test('仪表盘提供客服质检和规则，移除模型设置和发送入口',
   assert.equal(page.includes('质检规则'),true)
   assert.equal(/AI 设置|分析全部记录|预览待发送内容|分析当前店铺|\/ai\//.test(page),false)
 })
+
+test('端到端本地质检在无模型服务时工作，保留历史报告，禁止跨源扫描与过期记录',async t=>{
+  const app=await withDashboard(t)
+  const {version}=await (await app.read('records')).json()
+  const rows=[{...record,sender:'客服甲',content:'别烦我'}]
+  const {version:recordsVersion}=await (await app.write('records',{baseVersion:version,records:rows})).json()
+  const saved={id:'legacy',status:'completed',source:'ai',report:{summary:'历史报告',issues:[]}}
+  const initial=await (await app.read('annotations')).json()
+  const archive={'!quality-reports':{'["ai","all",""]':saved},note:{tags:['已质检']}}
+  await app.write('annotations',{baseVersion:initial.version,annotations:archive})
+  const url='quality/overview/offline'
+  const input={recordsVersion,gapMinutes:30}
+  assert.equal((await app.write(url,input,{})).status,403)
+  assert.equal((await app.write(url,{...input,recordsVersion:'old'})).status,409)
+  const first=await (await app.write(url,input)).json()
+  const second=await (await app.write(url,input)).json()
+  assert.deepEqual(first.reviewIds,second.reviewIds)
+  assert.equal(first.findings[0].category,'服务态度')
+  assert.equal((await (await app.read('quality/overview?history=1')).json()).id,'legacy')
+  const current=await (await app.read('annotations')).json()
+  assert.deepEqual(current.annotations.note.tags,['已质检'])
+})

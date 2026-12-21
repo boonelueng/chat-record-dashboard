@@ -235,3 +235,21 @@ test('长会话每页最多渲染 200 条，证据能直接跳到后续页', () 
   assert.match(timeline.innerHTML,/第 421 条/)
   assert.match(timeline.innerHTML,/上一页消息/)
 })
+
+test('周报历史缺少关联与覆盖字段时显示未知，旧周无覆盖时不推算环比',()=>{
+  const run=dashboard()
+  const result=run(`weeklyQualityTables({a:{decision:'confirmed',category:'服务态度',confirmedAt:'2026-12-08T10:00',scope:{kind:'shop',shop:'甲'}}},
+    [{finishedAt:'2026-12-08T10:00',candidates:[{shop:'甲',id:'a'}]}],'2026-12-07',null)`)
+  assert.deepEqual(Array.from(result.shops[0]),['甲','—',0,1,'—','—','服务态度'])
+})
+
+test('质检按店铺、客服与复核状态筛选并保留原证据序号', () => {
+  const run = dashboard()
+  run(`const findings = [
+    {shop:'甲',agent:'王'}, {shop:'乙',agent:'王',decision:'confirmed'},
+    {shop:'乙',agent:'张'}, {shop:'乙',agent:'王'}
+  ], person = {shop:'乙',name:'王'}`)
+  assert.equal(run("qualityIndices(findings,findings,person,'pending').join()"), '3')
+  assert.equal(run("qualityIndices(findings,findings,person,'confirmed').join()"), '1')
+  assert.equal(run("qualityIndices(findings,[],null,'').join()"), '0,1,2,3')
+})

@@ -4,10 +4,10 @@ import { registerOverview } from '../lib/overview.js'
 import { buildRecordAnchor } from '../lib/records.js'
 import { createHash } from 'node:crypto'
 
-function setup({ rows, words = [] }) {
+function setup({ rows, words = [], rules = {} }) {
   let annotations = {}
   const routes = registerOverview({
-    signature: buildRecordAnchor,
+    signature: buildRecordAnchor, readRules: () => rules,
     PREFIX: '/dsh-chat-inspector',
     readRecords: () => rows, readSensitive: () => ({ words }),
     readAnnotations: () => annotations,
@@ -108,7 +108,7 @@ test('离线回复跨会话切分，客服昵称可指定，日期外回复不�
 
 test('客服绩效按店统计，仅已确认的问题扣分，撤销后恢复',async()=>{
   const row=(sender,content,time)=>({shop:'A',sender,content,consumerId:'1',time:'2026-01-01T10:'+time+':00'})
-  const {request}=setup({rows:[row('买家','请问退款？我要投诉','00'),row('客服王','别烦我，私下转账','04'),row('买家','谢谢你','05')]})
+  const {request}=setup({rows:[row('买家','请问退款？我要投诉','00'),row('客服王','别烦我，私下转账','04'),row('买家','服务很好','05')]})
   const {value:job}=await request('POST','/offline',{scope:{kind:'all'},gapMinutes:30,recordsVersion:'records-3'})
   assert.equal(job.staff[0].score,100)
   assert.equal(job.staff[0].average,240)
@@ -124,7 +124,7 @@ test('客服绩效按店统计，仅已确认的问题扣分，撤销后恢复',
 })
 
 test('多客服分别归责，优秀服务不计入确认问题',async()=>{
-  const rows=['客服甲','客服乙','买家'].map((sender,index)=>({consumerId:'demo',sender,content:index===2?'谢谢你':'别烦我',time:'2026-05-10T12:0'+index+':00'}))
+  const rows=['客服甲','客服乙','买家'].map((sender,index)=>({consumerId:'demo',sender,content:index===2?'服务很好':'别烦我',time:'2026-05-10T12:0'+index+':00'}))
   const {request}=setup({rows})
   const {value:job}=await request('POST','/offline',{gapMinutes:30,recordsVersion:'records-3'})
   assert.equal(job.findings.filter(f=>f.category==='服务态度').length,2)
@@ -140,4 +140,33 @@ test('承诺跨会话履行后不误报，未识别的客服单独列出',async(
   const {value:job}=await request('POST','/offline',{gapMinutes:30,recordsVersion:'records-3'})
   assert.equal(job.findings.length,0)
   assert.equal(job.staff.find(row=>!row.name).score,null)
+})
+
+test('重复扫描、改变分段后保持复核和证据，同一消息跨规则只扣一次同维度分',async()=>{
+  const rows=['您好','加我微信'].map((content,i)=>({shop:'甲',consumerId:'test',sender:'客服甲',content,time:'2026-05-01T10:'+ (i?'45':'00') +':00'}))
+  const {request}=setup({rows,words:['微信']})
+  const scan=async gapMinutes=>(await request('POST','/offline',{gapMinutes,recordsVersion:'records-2'})).value
+  const first=await scan(60)
+  for(const [index,finding] of first.findings.entries()){
+    const result=await request('POST','/reviews',{jobId:first.id,index,decision:'confirmed',category:finding.category,sessions:[finding.sessionKey],baseReviewedAt:''})
+    assert.equal(result.status,200)
+  }
+  const next=await scan(30)
+  assert.deepEqual(next.reviewIds,first.reviewIds)
+  assert.equal(next.staff[0].score,95)
+  assert.equal(next.staff[0].deductions[3],5)
+  assert.equal((await scan(30)).staff[0].score,95)
+})
+
+test('旧报告按原权重重算，说明实际扣分并保留复核；改阈值不改变原报告',async()=>{
+  const rows=[{shop:'甲',consumerId:'1',sender:'客服甲',content:'别烦我',time:'2026-05-01T10:00'}]
+  const rules={}
+  const {request}=setup({rows,rules})
+  const job=(await request('POST','/offline',{gapMinutes:30,recordsVersion:'records-1'})).value
+  await request('POST','/reviews',{jobId:job.id,index:0,category:'服务态度',decision:'confirmed',sessions:[],baseReviewedAt:''})
+  rules['"甲"']={first:8,weights:[100,0,0,0,0],penalties:[10,0,0,0,0],names:[]}
+  const saved=(await request('GET','')).value
+  assert.equal(saved.findings[0].deduction,5)
+  assert.equal(saved.findings[0].decision,'confirmed')
+  assert.equal(saved.staff[0].score,95)
 })

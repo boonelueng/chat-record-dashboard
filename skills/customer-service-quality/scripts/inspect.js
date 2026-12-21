@@ -8,35 +8,70 @@ const dimensions = new Map([
   ['承诺待跟进',4],['承诺未兑现',4],
 ])
 
-export function scoreStaff(job, reviews) {
+export function scoreStaff(job, reviews, deductions = []) {
   const staff = new Map(job.staff.map(row => [JSON.stringify([row.shop,row.name]),{...row,confirmed:0,deductions:[0,0,0,0,0]}]))
+  const seen = new Set()
+  const deducted = new Set()
   job.findings.forEach((finding,index)=>{
-    const review = reviews[job.reviewIds[index]]
+    const id = job.reviewIds[index]
+    if (seen.has(id) || finding.scorable === false) return
+    seen.add(id)
+    const review = reviews[id]
     const row = staff.get(JSON.stringify([finding.shop,finding.agent]))
     if (!row || review?.category === '优秀服务' || review?.decision !== 'confirmed' || finding.category === '优秀服务') return
     row.confirmed++
     const dim = dimensions.get(review.category)
-    if (dim !== undefined && row.name) row.deductions[dim] = Math.min(row.weights[dim],row.deductions[dim]+row.penalties[dim])
+    if (dim === undefined || !row.name) return
+    const event = JSON.stringify([row.shop,row.name,dim,finding.messageKeys?.[0] ?? id])
+    if (deducted.has(event)) return
+    deducted.add(event)
+    deductions[index] = Math.min(row.weights[dim]-row.deductions[dim],row.penalties[dim])
+    row.deductions[dim] += deductions[index]
   })
   return Array.from(staff.values(),row=>({...row,score:row.name ? 100-row.deductions.reduce((a,b)=>a+b,0) : null}))
 }
 
-function onDuty(time, rules) {
-  if (time == null) return false
-  const date = new Date(time)
-  const clock = [date.getHours(),date.getMinutes()].map(n=>String(n).padStart(2,'0')).join(':')
-  return rules.start === rules.end || (rules.start < rules.end
-    ? clock >= rules.start && clock < rules.end : clock >= rules.start || clock < rules.end)
+// Intersect each local shift with the waiting interval, including yesterday's overnight shift.
+function workingSeconds(from, to, rules) {
+  if (from == null || to == null || to < from) return null
+  if (rules.start === rules.end) return (to - from) / 1000
+  const [startHour,startMinute] = rules.start.split(':').map(Number)
+  const [endHour,endMinute] = rules.end.split(':').map(Number)
+  const overnight = rules.start > rules.end
+  const shift = new Date(from)
+  if (overnight) shift.setDate(shift.getDate()-1)
+  shift.setHours(startHour,startMinute,0,0)
+  let elapsed = 0
+  while (shift.getTime() < to) {
+    const end = new Date(shift)
+    if (overnight) end.setDate(end.getDate()+1)
+    end.setHours(endHour,endMinute,0,0)
+    elapsed += Math.max(0, Math.min(to,end.getTime()) - Math.max(from,shift.getTime()))
+    shift.setDate(shift.getDate()+1)
+  }
+  return elapsed / 1000
 }
 
 const ACTIONABLE = /[？?]|请问|能否|怎么|什么时候|多久|还没|未收到|未处理|怎么办|能不能/u
 const REPEATED = /什么时候|多久|还没|未收到|未处理|怎么还|再次问|催一下/u
-const PROMISE = /(?:稍后|等一下|稍等|今天|明天|尽快|一个工作日内).{0,12}(?:回复|处理|反馈|联系|解决|发货|退款)/u
+function subject(text) {
+  return text.match(/退款|退货|换货|补发|发货|联系|回复|反馈|解决|处理/u)?.[0] ?? ''
+}
+
+function directSpeech(text) {
+  if (!/[“「"。，；！？,;!?\n]|禁止|请勿|不要|不能|不允许|不会|无需|切勿|谨防|拒绝|不建议|并非|没有说|不再|请别/u.test(text)) return text
+  return text.replace(/“[^”]*”|「[^」]*」|"[^"]*"/gu,'')
+    .split(/[，。；！？,;!?\n]/u)
+    .filter(part => !/禁止|请勿|不要|不能|不允许|不会|无需|切勿|谨防|拒绝|不建议|并非|没有说|不再|请别/u.test(part))
+    .join(' ')
+}
+
+const PROMISE = /(?:稍后|等一下|稍等|今天|明天|尽快|一个工作日内).{0,12}(?:回复|处理|反馈|联系|解决|补发|发货|退款|退货|换货)/u
 const RESOLVED = /(?:已经|已|现已)(?:处理完成|处理好|回复|反馈|解决|发货|退款|补发|取消|修改)/u
 
 function role(record, staffNames) {
   const sender = String(record.sender ?? '').trim()
-  if (!sender || record.type === '消息卡片' || /助手|系统/u.test(sender)) return ''
+  if (!sender || record.type === '消息卡片' || /助手|系统|机器人|自动回复|智能客服|chatbot/iu.test(sender) || /系统|机器人|自动回复/u.test(record.type)) return ''
   if (record.account && sender === record.account) return 'customer'
   if (staffNames.has(sender)) return 'staff'
   if (/^(?:客户|消费者|买家)(?:[\s:：\p{L}\d_-]|$)/u.test(sender)) return 'customer'
@@ -55,6 +90,7 @@ function messageTime(value) {
 
 function wordMatcher(words) {
   const patterns = words.map((word) => word.toLowerCase().split('*').filter(Boolean)).filter((parts) => parts.length)
+  if (!patterns.length) return () => false
   return (text) => {
     const lower = text.toLowerCase()
     return patterns.some((parts) => {
@@ -107,6 +143,7 @@ export function qualityCoverage(records, selected, { gapMinutes, signature, staf
 export function scanOfflineQuality(records, selected, { gapMinutes, words, signature, staffNames = [], rulesByShop = {} }) {
   const matchesWord = wordMatcher(words)
   const findings = []
+  const locations = new Map()
   const configs = new Map(Object.entries(rulesByShop).map(([shop,r])=>[JSON.parse(shop),new Set([...staffNames,...r.names])]))
   const sessions = qualityCoverage(records, selected, { gapMinutes, signature, staffNames, configs })
   const performance = new Map()
@@ -115,23 +152,47 @@ export function scanOfflineQuality(records, selected, { gapMinutes, words, signa
     const end = session.messages.at(-1).time
     if (end != null) lastTime.set(session.shop,Math.max(lastTime.get(session.shop) ?? -Infinity,end))
   }
-  const nextEvent = new Map()
-  const afterSession = new Map()
-  const nextPromiseEvent = new Map()
-  const completedLater = new Set()
-  for (let i = sessions.length - 1; i >= 0; i--) {
-    const { key, shop, messages } = sessions[i]
-    const customer = JSON.stringify([shop, messages[0].record.consumerId])
-    afterSession.set(key, nextEvent.get(customer))
-    if (nextPromiseEvent.get(customer)) completedLater.add(key)
-    const followUp = messages.find(({role,record}) => role === 'staff' &&
-      (RESOLVED.test(record.content) || PROMISE.test(record.content)))
-    if (followUp) nextPromiseEvent.set(customer,RESOLVED.test(followUp.record.content))
-    // A new customer question marks the boundary for attributing a later reply.
-    const firstEvent = messages.find(({ role: sender, record }) => sender === 'staff' || sender === 'unknown'
-      || (sender === 'customer' && ACTIONABLE.test(String(record.content ?? ''))))
-    if (firstEvent) nextEvent.set(customer, firstEvent)
+  // Keep promises distinct by shop, buyer, operation and explicit order.
+  const promises = new Map()
+  for (const {shop,messages} of sessions) {
+    for (const {record,time,role:sender} of messages) {
+      const text = String(record.content ?? '')
+      if (!/稍|等|今天|明天|尽快|工作日|已|不用|取消|无需|不需要/u.test(text)) continue
+      const orders = [...text.matchAll(/(?:订单号|单号)[：:\s]*([A-Za-z0-9_-]+)/gu)].map(m=>m[1])
+      for (const clause of text.split(/[，。；,;\n]/u)) {
+        const direct = directSpeech(clause)
+        const cancel = sender==='customer' && /不用|取消|无需|不需要/u.test(clause)
+        const complete = sender==='staff' && RESOLVED.test(direct)
+        const promise = sender==='staff' && PROMISE.test(direct)
+        if (!cancel && !complete && !promise) continue
+        const topic = subject(cancel ? clause : (complete ? direct.match(RESOLVED)[0] : direct.match(PROMISE)[0]))
+        if (!topic) continue
+        const key = JSON.stringify([shop,record.consumerId,topic])
+        const order = orders.length === 1 ? orders[0] : ''
+        if (!promises.has(key)) promises.set(key,new Map())
+        const active = promises.get(key)
+        if (complete || cancel) {
+          if (time == null || orders.length > 1) {
+            for (const item of active.values()) item.ambiguous = true
+            continue
+          }
+          if (active.get(order)?.time != null) active.delete(order)
+          if (!order) for (const item of active.values()) item.ambiguous = true
+          else if (active.has('')) active.get('').ambiguous = true
+        } else {
+          active.set(order,{record,time,topic,ambiguous:time==null || orders.length>1})
+        }
+      }
+    }
   }
+  const outstanding = new Map()
+  for (const active of promises.values()) {
+    for (const item of active.values()) {
+      if (!outstanding.has(item.record)) outstanding.set(item.record,[])
+      outstanding.get(item.record).push(item)
+    }
+  }
+  let carried
   let checkedSessions = 0
   for (const { key: sessionKey, shop, messages } of sessions) {
     checkedSessions++
@@ -139,77 +200,112 @@ export function scanOfflineQuality(records, selected, { gapMinutes, words, signa
     const label = `${first.shop?.trim() || '未归属店铺'} · 会话 ${checkedSessions} · ${first.time || '无时间'}`
     const rules = rulesByShop[JSON.stringify(shop)] ?? defaults
     const names = new Set(messages.filter(m=>m.role==='staff').map(m=>m.record.sender.trim()))
-    const agent = names.size===1 ? [...names][0] : null
     function stats(name) {
       const id = JSON.stringify([shop,name])
       if (!performance.has(id)) performance.set(id,{shop,name,sessions:0,replies:0,seconds:0,checks:0,late:0,weights:rules.weights,penalties:rules.penalties})
       return performance.get(id)
     }
-    if (!names.size) names.add(null)
+    if (messages.some(m => m.role==='unknown')) names.add(null)
     for (const name of names) stats(name).sessions++
     const triggered = new Set()
-    function flag(category, reason, owner=agent) {
-      const identity = JSON.stringify([category,owner])
+    function flag(category, reason, owner, evidence, related, eligible=true, topic='') {
+      const messageKeys = [evidence, related].filter(Boolean).map(record =>
+        createHash('sha256').update(signature(record)).digest('hex'))
+      const identity = JSON.stringify([category,owner,category==='承诺待跟进' ? [messageKeys[0],topic] : null])
       if (triggered.has(identity)) return
       triggered.add(identity)
-      findings.push({ category, issue: `${label} · ${owner || '未归属客服'} · ${category}：${reason}`, shop, sessionKey, agent:owner })
+      const scorable = Boolean(owner && eligible && dimensions.has(category))
+      const description = [label,owner || '未归属客服',category,evidence.time || '无时间',reason]
+      if (!scorable) description.push('仅供核对，不扣分')
+      if (!locations.has(evidence)) locations.set(evidence,[])
+      const finding = { category, issue: description.join(' · '), shop, sessionKey, agent:owner, messageKeys, scorable, topic }
+      locations.get(evidence).push(finding)
+      findings.push(finding)
     }
 
-    let pending
-    let responded=false
-    let uncertain = false
+    let pending = carried
+    carried = undefined
+    let responded = pending?.followUp ?? false
+    let uncertain
     function checkReply(reply) {
       if (reply?.role === 'unknown' || pending.time == null || reply?.time == null) {
-        uncertain = true
-      } else if (onDuty(pending.time,rules) && onDuty(reply.time,rules)) {
-        const seconds = (reply.time-pending.time)/1000
+        uncertain = pending.record
+      } else {
+        const seconds = workingSeconds(pending.time,reply.time,rules)
+        if (seconds === 0 && workingSeconds(pending.time,reply.time+1,rules) === 0) {
+          pending = undefined
+          return
+        }
         const owner = reply.record.sender.trim()
         const row = stats(owner)
         row.checks++
         if (!responded) { row.replies++; row.seconds+=seconds }
         if (seconds >= (responded ? rules.next : rules.first)*60) {
           row.late++
-          flag('回复超时或未回复', '观察到客服回复间隔 '+Math.floor(seconds/60)+' 分钟，需要核对值班时段。',owner)
+          flag('回复超时或未回复', '观察到客服回复间隔 '+Math.floor(seconds/60)+' 分钟，需要核对值班时段。',owner,reply.record,pending.record)
         }
         responded=true
       }
       pending = undefined
     }
-    const sensitiveOwners = new Set()
-    let questions = 0
-    let promised = false, promiseTime, promiseOwner
+    const sensitiveOwners = new Map()
+    const questions = new Map()
+    const unresolved = []
     for (const { record, time, role: sender } of messages) {
       const text = String(record.content ?? '')
+      const direct = directSpeech(text)
       if (sender === 'customer') {
-        if (REPEATED.test(text)) questions++
-        if (!pending && ACTIONABLE.test(text)) pending = { time }
+        if (REPEATED.test(direct)) {
+          const topic = subject(direct)
+          const prior = questions.get(topic)
+          questions.set(topic,{count:(prior?.count ?? 0)+1,first:prior?.first ?? record,last:record})
+        }
+        if (!pending && ACTIONABLE.test(text)) pending = { time,record,followUp:responded }
       }
       if (sender === 'staff') {
         if (pending) checkReply({ role: sender, time, record })
-        if (RESOLVED.test(text)) promised = false
-        if (PROMISE.test(text)) { promised=true; promiseTime=time; promiseOwner=record.sender.trim() }
-        if (/别烦|爱买不买|自己看去|管不了|关我什么事/.test(text)) flag('服务态度','出现疑似不耐烦或推诿表达，请核对语境。',record.sender.trim())
-        if (/私下转账|私下交易|加我微信|扫码付款/.test(text)) flag('交易风险','发现站外联系或付款表达，请核对交易渠道。',record.sender.trim())
-        if (/^(嗯|哦|行|知道了)[。！!]*$/.test(text)) flag('服务规范','发现简短应答，请检查是否充分说明处理方式。',record.sender.trim())
+        if (RESOLVED.test(direct)) { questions.delete(subject(direct)) }
+        if (outstanding.has(record)) unresolved.push(...outstanding.get(record))
+        if (/别烦|爱买不买|自己看去|管不了|关我什么事/.test(direct)) flag('服务态度','出现疑似不耐烦或推诿表达，请核对语境。',record.sender.trim(),record)
+        if (/私下转账|私下交易|加我微信|扫码付款/.test(direct)) flag('交易风险','发现站外联系或付款表达，请核对交易渠道。',record.sender.trim(),record)
+        if (/^(嗯|哦|行|知道了)[。！!]*$/.test(direct)) flag('服务规范','发现简短应答，请检查是否充分说明处理方式。',record.sender.trim(),record)
       }
       if (sender === 'unknown' && pending) checkReply({ role: sender, time, record })
       if (sender==='customer') {
-        if (/退款|退货|换货|补发|售后/.test(text)) flag('售后服务','涉及退换货或售后，请核对处理结果。')
-        if (/投诉|差评|举报|太生气/.test(text)) flag('客户情绪','客户提及投诉或负面评价，请核对原因。')
-        if (/谢谢你|服务很好|非常满意|给你好评/.test(text)) flag('优秀服务','客户表达感谢或认可，供复核。')
+        if (/退款|退货|换货|补发|售后/.test(text) && /被拒|投诉|拖延|迟迟|没收到|未到账|不给|一直没|失败/.test(text)) flag('售后服务','售后异常线索，需核对处理结果。',null,record)
+        if (/投诉|差评|举报|太生气/.test(direct)) flag('客户情绪','客户提及投诉或负面评价，请核对原因。',null,record)
+        if (/服务很好|非常满意|给你好评/.test(direct)) flag('优秀服务','客户明确表达认可，供复核。',null,record)
       }
-      if (sender==='staff' && /主动联系|已经帮您跟进/.test(text)) flag('优秀服务','发现主动跟进表达。',record.sender.trim())
-      if (matchesWord(text)) sensitiveOwners.add(sender==='staff'?record.sender.trim():null)
+      if (sender==='staff' && /主动联系|已经帮您跟进/.test(direct)) flag('优秀服务','发现主动跟进表达。',record.sender.trim(),record)
+      if (sender && matchesWord(text)) {
+        const owner = sender==='staff' && matchesWord(direct) ? record.sender.trim() : null
+        if (!sensitiveOwners.has(owner)) sensitiveOwners.set(owner,record)
+      }
     }
-    const subsequent = afterSession.get(sessionKey)
-    if (pending && subsequent && subsequent.role !== 'customer') checkReply(subsequent)
-    if (pending && onDuty(pending.time,rules)) flag('回复超时或未回复',
-      (lastTime.get(shop)-pending.time>=rules.unanswered*60000?'长时间未回复。':'')+'选中范围内未找到后续客服回复，可能缺少后续记录。',null)
-    else if (uncertain) flag('回复超时或未回复', '后续消息的发送方或时间无法确认，需人工核对回复情况。')
-    if (questions >= rules.repeat) flag('反复追问未解决', `发现 ${questions} 条客户追问表达，需要核对是否为同一个未解决事项。`)
-    if (promised && !completedLater.has(sessionKey)) flag('承诺待跟进',(promiseTime!=null && lastTime.get(shop)-promiseTime>=rules.promise*3600000?'超过跟进时限。':'')+'发现后续处理承诺，选中范围内未见明确完成表达。',promiseOwner)
-    for (const owner of sensitiveOwners) flag('敏感词命中', '会话正文命中本机敏感词表。',owner)
+    const next = sessions[checkedSessions]
+    if (pending?.time != null && next?.shop === shop && next.messages[0].record.consumerId === first.consumerId) {
+      carried = pending
+      pending = undefined
+    }
+    if (pending && pending.time != null) flag('回复超时或未回复',
+      (workingSeconds(pending.time,lastTime.get(shop),rules)>=rules.unanswered*60?'长时间未回复。':'')+'选中范围内未找到后续客服回复，可能缺少后续记录。',null,pending.record)
+    else if (uncertain || pending) flag('回复超时或未回复', '后续消息的发送方或时间无法确认，需人工核对回复情况。',null,uncertain ?? pending.record)
+    for (const item of questions.values()) {
+      if (item.count >= rules.repeat) flag('反复追问未解决','发现 '+item.count+' 条同主题追问，需核对是否解决。',null,item.last,item.first)
+    }
+    for (const item of unresolved) {
+      const elapsed = lastTime.get(shop)-item.time
+      const status = item.ambiguous || !(elapsed>0) ? '证据不足' :
+        elapsed >= rules.promise*3600000 ? '超过跟进时限，需核验' : '未到期'
+      flag('承诺待跟进',item.topic+'承诺：'+status+'。选中范围未匹配明确完成记录。',
+        item.ambiguous ? null : item.record.sender.trim(),item.record,null,status.startsWith("超过"),item.topic)
+    }
+    for (const [owner,record] of sensitiveOwners) flag('敏感词命中', '会话正文命中本机敏感词表。',owner,record)
   }
+  records.forEach((record,index) => {
+    const linked = locations.get(record)
+    if (linked) for (const finding of linked) finding.recordIndex = index
+  })
   const staff = Array.from(performance.values(),row=>({...row,
     average:row.replies ? Math.round(row.seconds/row.replies) : null,
     rate:row.checks ? Math.round(row.late*1000/row.checks)/10 : null}))

@@ -1421,36 +1421,68 @@ $("rulesBtn").onclick=async function(){
   };
   await load();
 };
+function qualityIndices(items,findings,person,decision){
+  const indices=[];
+  items.forEach((_,i)=>{
+    const f=findings?.[i];
+    if(person&&(!f||f.shop!==person.shop||f.agent!==person.name)) return;
+    if(decision&&(!f||(f.decision||"pending")!==decision)) return;
+    indices.push(i);
+  });
+  return indices;
+}
 function openOverview(scope){
   const box=inspectionDialog("客服质检");
   const params=new URLSearchParams(scope);
   box.innerHTML='<p>本机质检范围 · '+esc(overviewScopeLabel(scope))+'</p><p class="exp-note">仅按店铺和日期取数。规则命中供人工核对，确认后才扣分。</p><button class="btn primary" id="inspectStart">开始质检</button> <button class="btn" id="history">查看旧版历史报告</button><p role="status"></p><section></section>';
   const start=box.querySelector("#inspectStart"), history=box.querySelector("#history"), status=box.querySelector("p[role]"), result=box.querySelector("section");
-  let job, limit=50;
+  let job, limit=50, person=null, decision="";
   function render(){
     result.replaceChildren();
     if(!job.report){ status.textContent="该范围暂无已保存的报告。"; return; }
     status.textContent="已保存报告 · "+overviewScopeLabel(job.scope)+" · "+new Date(job.finishedAt).toLocaleString()+(job.version!==recordsVersion?" · 聊天记录已更新":"");
-    result.innerHTML='<p>'+esc(job.report.summary)+'</p><button class="btn" id="downloadQuality">下载报告</button><div id="performance"></div><h4>质检明细</h4><ol></ol>';
+    result.innerHTML='<p>'+esc(job.report.summary)+'</p><button class="btn" id="downloadQuality">下载报告</button><div id="performance"></div><h4>质检明细</h4><div id="filters"></div><span role="status"></span><ol></ol><button class="btn" id="moreQuality" hidden>显示更多</button>';
     const staff=job.staff||[];
     const panel=result.querySelector("#performance");
     if(staff.length){
       panel.innerHTML='<label>客服 <select><option value="">全部客服</option>'+staff.map((row,i)=>'<option value="'+i+'">'+esc(shopLabel(row.shop)+" · "+(row.name||"未识别客服"))+'</option>').join("")+'</select></label><div></div>';
       const select=panel.querySelector("select");
-      select.onchange=()=>{
-        const rows=select.value===""?staff:[staff[Number(select.value)]];
+      select.selectedIndex=staff.findIndex(r=>person&&r.shop===person.shop&&r.name===person.name)+1;
+      function showStaff(){
+        person=staff[select.selectedIndex-1]||null;
+        const rows=person?[person]:staff;
         panel.querySelector("div").innerHTML=qualityTable("客服表现",["店铺","客服","接待会话","平均首响","超时率","确认问题","得分"],rows.map(r=>[shopLabel(r.shop),r.name||"未识别客服",r.sessions,r.average==null?"—":r.average+" 秒",r.rate==null?"—":r.rate+"%",r.confirmed,r.score??"—"]),"");
       };
-      select.onchange();
+      showStaff();
+      select.onchange=()=>{ showStaff(); limit=50; showIssues(); };
     }
     const items=job.report.issues||[];
-    result.querySelector("ol").innerHTML=items.slice(0,limit).map((issue,i)=>
-      '<li><p>'+esc(issue)+'</p>'+(job.reviewIds?.[i]?'<button class="btn" data-review="'+i+'">复核</button> ':"")
-      +(hasQualityEvidence(job.findings?.[i])?'<button class="btn" data-jump="'+i+'">跳回原对话</button>':"")+'</li>').join("");
-    if(items.length>limit) result.insertAdjacentHTML("beforeend",'<button class="btn" id="moreQuality">显示更多</button>');
+    const decisions={confirmed:"已确认",rejected:"已驳回",insufficient:"证据不足"};
+    function reviewLabel(finding){
+      if(!finding?.decision) return "";
+      return " · "+decisions[finding.decision]+" · "+esc(finding.reviewedCategory)+" · 扣 "+finding.deduction+" 分";
+    }
+    if(job.staff&&job.findings){
+      const filters=result.querySelector("#filters");
+      filters.innerHTML='<label>复核状态 <select id="reviewFilter"><option value="">全部状态</option><option value="pending">待复核</option>'+Object.entries(decisions).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join("")+'</select></label>';
+      const filter=filters.querySelector("select");
+      filter.value=decision;
+      filter.onchange=()=>{ decision=filter.value; limit=50; showIssues(); };
+    }
+    const more=result.querySelector("#moreQuality");
+    more.onclick=()=>{ limit+=50; showIssues(); };
+    function showIssues(){
+      const indices=qualityIndices(items,job.findings,person,decision);
+      result.querySelector("span[role]").textContent="匹配 "+indices.length+" / "+items.length+" 条";
+      more.hidden=indices.length<=limit;
+      result.querySelector("ol").innerHTML=indices.slice(0,limit).map(i=>
+        '<li><p>'+esc(items[i])+reviewLabel(job.findings?.[i])+'</p>'+(job.reviewIds?.[i]?'<button class="btn" data-review="'+i+'">复核</button> ':"")
+        +(hasQualityEvidence(job.findings?.[i])?'<button class="btn" data-jump="'+i+'">跳回原对话</button>':"")+'</li>').join("");
+    }
+    showIssues();
   }
   let legacy=false;
-  async function load(run=false){
+  async function load(run=false,keepFilters=false){
     start.disabled=history.disabled=true;
     status.textContent=run?"正在质检…":"正在读取…";
     result.replaceChildren();
@@ -1458,7 +1490,7 @@ function openOverview(scope){
       job=run?await qualityRequest("overview/offline",{scope,gapMinutes:state.gap,recordsVersion})
         :await qualityRequest("overview?"+params+(legacy?"&history=1":""));
       if(run) await fetchAnnotations();
-      limit=50;
+      if(!keepFilters){ limit=50; person=null; decision=""; }
       render();
     }catch(error){ status.textContent=error.message; }
     finally{ start.disabled=!recordsVersion||!DATA.length; history.disabled=false; }
@@ -1468,9 +1500,8 @@ function openOverview(scope){
   result.onclick=event=>{
     const button=event.target.closest("button");
     if(!button) return;
-    if(button.id==="moreQuality"){ limit+=50; render(); }
     if(button.id==="downloadQuality") downloadOverview(job);
-    if(button.dataset.review!==undefined) openReviewDialog(job,Number(button.dataset.review),null,()=>load());
+    if(button.dataset.review!==undefined) openReviewDialog(job,Number(button.dataset.review),null,()=>load(false,true));
     if(button.dataset.jump!==undefined) jumpToQualityEvidence(job.findings[Number(button.dataset.jump)]);
   };
   load();
@@ -1538,19 +1569,20 @@ function qualitySessionKey(session){ return qualityRecordKey(session.msgs[0]); }
 function hasQualityEvidence(finding){
   return Boolean(finding?.sessionKey||finding?.messageKeys?.length);
 }
-let evidenceIndex=null;
 async function jumpToQualityEvidence(finding,close){
-  const targets=[...(finding.messageKeys||[]),finding.sessionKey].filter(Boolean);
+  const targets=finding.messageKeys?.length ? (finding.category?[finding.messageKeys[0]]:finding.messageKeys) : [finding.sessionKey];
   try{
-    if(evidenceIndex?.data!==DATA){
-      const rows=DATA;
-      evidenceIndex={data:rows, keys:Promise.all(rows.map(async function(row){
-        return [await qualityRecordKey(row),row];
-      })).then(function(entries){return new Map(entries);})};
+    const rows=DATA;
+    let record=rows[finding.recordIndex];
+    if(!record||await qualityRecordKey(record)!==targets[0]){
+      record=null;
+      for(let offset=0;offset<rows.length&&!record;offset+=256){
+        const batch=rows.slice(offset,offset+256);
+        const keys=await Promise.all(batch.map(qualityRecordKey));
+        record=batch[keys.findIndex(key=>targets.includes(key))];
+      }
     }
-    const index=evidenceIndex, keys=await index.keys;
-    if(index.data!==DATA){ toast("记录已更新，请重新定位。","err"); return; }
-    const record=targets.map(function(key){return keys.get(key);}).find(Boolean);
+    if(rows!==DATA){ toast("记录已更新，请重新定位。","err"); return; }
     if(!record){ toast("原消息无法定位，可能已经被移除。","err"); return; }
     const session=getAllSessions().find(function(s){return s.msgs.includes(record);});
     if(!session){ toast("原会话无法定位。","err"); return; }
@@ -1655,14 +1687,15 @@ function confirmedQualityEntries(reviews,from,shop){
 }
 function summarizeQualityWeek(reviews,from,shop){
   const categories=new Map(), sessions=new Set();
-  let confirmed=0, unlinked=0;
+  let confirmed=0, unlinked=0, missingLinks=false;
   for(const review of confirmedQualityEntries(reviews,from,shop)){
     confirmed++;
-    if(!review.sessions.length) unlinked++;
-    review.sessions.forEach(function(id){sessions.add(id);});
+    if(!Array.isArray(review.sessions)) missingLinks=true;
+    else if(!review.sessions.length) unlinked++;
+    (review.sessions||[]).forEach(function(id){sessions.add(id);});
     categories.set(review.category,(categories.get(review.category)||0)+1);
   }
-  return {confirmed:confirmed,sessions:sessions.size,unlinked:unlinked,categories:Array.from(categories.entries())
+  return {confirmed:confirmed,sessions:missingLinks?"—":sessions.size,unlinked:unlinked,categories:Array.from(categories.entries())
     .sort(function(a,b){return b[1]-a[1];})};
 }
 function qualityRange(from){
@@ -1682,14 +1715,14 @@ function weeklyQualityTables(reviews,runs,from,shop,pending){
   for(const run of runs){
     const time=new Date(run.finishedAt);
     if(!(time>=start&&time<end)) continue;
-    for(const session of run.coverage){
+    for(const session of run.coverage||[]){
       const entry=store(session.shop);
       entry.tracked=true;
       entry.checked.add(session.key);
     }
-    for(const candidate of run.candidates){
+    for(const candidate of run.candidates||[]){
       const entry=store(candidate.shop);
-      entry.tracked=true;
+      entry.hasCandidates=true;
       if(!reviews[candidate.id]?.decision&&(!pending||Object.hasOwn(pending,candidate.id))) entry.pending.add(candidate.id);
       if(run.source==="offline"&&candidate.category&&(shop===null||candidate.shop===shop)){
         if(!rules.has(candidate.category)) rules.set(candidate.category,new Set());
@@ -1704,14 +1737,16 @@ function weeklyQualityTables(reviews,runs,from,shop,pending){
     const entry=store(reviewShop(review));
     if(time<start){ entry.previous++; continue; }
     entry.confirmed++;
-    review.sessions.forEach(function(key){entry.linked.add(key);});
+    if(!Array.isArray(review.sessions)) entry.missingLinks=true;
+    (review.sessions||[]).forEach(function(key){entry.linked.add(key);});
     entry.categories.set(review.category,(entry.categories.get(review.category)||0)+1);
   }
   const shops=Array.from(stores.values()).sort(function(a,b){return b.confirmed-a.confirmed||b.pending.size-a.pending.size;}).map(function(row){
     const top=Array.from(row.categories.entries()).sort(function(a,b){return b[1]-a[1];})[0];
     const change=row.confirmed-row.previous;
     return [row.shop===null?"全量未分店":shopLabel(row.shop),row.tracked?row.checked.size:"—",
-      row.tracked?row.pending.size:"—",row.confirmed,row.linked.size,change>0?"+"+change:change,top?.[0]||"—"];
+      (row.tracked||row.hasCandidates)?row.pending.size:"—",row.confirmed,row.missingLinks?"—":row.linked.size,
+      !row.tracked&&!row.previous?"—":change>0?"+"+change:change,top?.[0]||"—"];
   });
   const ruleRows=Array.from(rules.entries()).map(function([category,ids]){
     const result={confirmed:0,rejected:0,insufficient:0};
@@ -1758,7 +1793,7 @@ function openQualityStats(){
         const time=new Date(run.finishedAt);
         return time>=start&&time<end;
       }).flatMap(function(run){
-        return run.candidates.filter(function(candidate){ return selected===null||candidate.shop===selected; })
+        return (run.candidates||[]).filter(function(candidate){ return selected===null||candidate.shop===selected; })
           .map(function(candidate){ return candidate.id; });
       }));
       const waiting=Array.from(pendingIds).filter(function(id){ return pending[id]&&!reviews[id]?.decision; });
